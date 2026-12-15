@@ -34,7 +34,12 @@ import { colors, spacing, radius, typography, shadows } from '../src/theme/token
 import { useTranslation } from '../src/i18n/I18nContext';
 import { useToast } from '../src/context/ToastContext';
 
-const COMMON_UNITS = ['BAG', 'KG', 'QUINTAL', 'TON', 'CRATE'];
+const HARVEST_UNIT_OPTIONS = [
+  { key: 'kg', labelKey: 'harvest_unit.kg' },
+  { key: 'quintal', labelKey: 'harvest_unit.quintal' },
+  { key: 'ton', labelKey: 'harvest_unit.ton' },
+  { key: 'piece', labelKey: 'harvest_unit.piece' },
+] as const;
 
 export default function SalesScreen() {
   const { t } = useTranslation();
@@ -84,7 +89,7 @@ export default function SalesScreen() {
   const [hasGrades, setHasGrades] = useState(false);
   const [grades, setGrades] = useState<{ grade_name: string; quantity: string; rate: string }[]>([]);
   const [totalQuantity, setTotalQuantity] = useState('');
-  const [quantityUnit, setQuantityUnit] = useState('BAG');
+  const [quantityUnit, setQuantityUnit] = useState('kg');
   const [rate, setRate] = useState('');
   const [notes, setNotes] = useState('');
   const [charges, setCharges] = useState<{
@@ -159,26 +164,15 @@ export default function SalesScreen() {
   const openRecordModal = () => {
     setFormStep(1);
     setEditingSale(null);
-    const initialFarmId = farms.length > 0 ? (farms[0].id || farms[0].ulid || '').toString() : '';
-    setFarmId(initialFarmId);
-    if (initialFarmId) {
-      const farmCycles = cropCycles.filter((c) => c.farm_id.toString() === initialFarmId);
-      if (farmCycles.length === 1 && farmCycles[0]) {
-        setCropCycleId((farmCycles[0].ulid || farmCycles[0].id || '').toString());
-      } else {
-        setCropCycleId('');
-      }
-    } else {
-      setCropCycleId('');
-    }
-    const firstBuyer = buyers.length > 0 ? buyers[0] : null;
-    setBuyerId(firstBuyer ? (firstBuyer.ulid || firstBuyer.id).toString() : '');
-    setBuyerName(firstBuyer ? firstBuyer.name : '');
+    setFarmId('');
+    setCropCycleId('');
+    setBuyerId('');
+    setBuyerName('');
     setSaleDate(new Date().toISOString().split('T')[0]);
     setHasGrades(false);
     setGrades([]);
     setTotalQuantity('');
-    setQuantityUnit('BAG');
+    setQuantityUnit('kg');
     setRate('');
     setNotes('');
     setCharges([]);
@@ -209,7 +203,7 @@ export default function SalesScreen() {
       setGrades([]);
     }
     setTotalQuantity(sale.total_quantity?.toString() || '');
-    setQuantityUnit(sale.quantity_unit || 'BAG');
+    setQuantityUnit((sale.quantity_unit || 'kg').toLowerCase());
     setRate(sale.rate?.toString() || '');
     setNotes(sale.notes || '');
     setBillPhotoPath(sale.bill_photo_path || null);
@@ -381,7 +375,7 @@ export default function SalesScreen() {
         .filter((c) => c.charge_name.trim() && !isNaN(parseFloat(c.value)))
         .map((c) => ({
           charge_name: c.charge_name.trim(),
-          type: c.type,
+          type: 'flat' as const,
           value: parseFloat(c.value),
           applies_on: c.applies_on,
         })),
@@ -429,8 +423,15 @@ export default function SalesScreen() {
   // Filtered crop cycles for the modal
   const filteredModalCropCycles = useMemo(() => {
     if (!farmId) return [];
-    return cropCycles.filter((c) => c.farm_id.toString() === farmId.toString());
-  }, [farmId, cropCycles]);
+    const selectedFarm = farms.find(
+      (f) => f.id?.toString() === farmId.toString() || f.ulid?.toString() === farmId.toString()
+    );
+    return cropCycles.filter(
+      (c) =>
+        c.farm_id.toString() === farmId.toString() ||
+        (selectedFarm?.id != null && c.farm_id.toString() === selectedFarm.id.toString())
+    );
+  }, [farmId, farms, cropCycles]);
 
   const handleAddChargeLine = () => {
     setCharges([
@@ -453,13 +454,15 @@ export default function SalesScreen() {
     ? gradesGross
     : (parseFloat(totalQuantity) || 0) * (parseFloat(rate) || 0);
   const calcCharges = charges.reduce((acc, c) => {
-    const val = parseFloat(c.value) || 0;
-    if (c.type === 'percentage') {
-      return acc + (calcGross * val) / 100;
-    }
-    return acc + val;
+    return acc + (parseFloat(c.value) || 0);
   }, 0);
   const calcFinal = Math.max(0, calcGross - calcCharges);
+
+  const unitLabel = useMemo(() => {
+    const normalized = (quantityUnit || 'kg').toLowerCase();
+    const found = HARVEST_UNIT_OPTIONS.find((u) => u.key === normalized);
+    return found ? t(found.labelKey) : quantityUnit || t('units');
+  }, [quantityUnit, t]);
 
   // Accessible farms for user
   const accessibleFarms = useMemo(() => {
@@ -799,7 +802,14 @@ export default function SalesScreen() {
                       if (!val) {
                         setCropCycleId('');
                       } else {
-                        const cycles = cropCycles.filter((c) => c.farm_id.toString() === val.toString());
+                        const selectedFarm = farms.find(
+                          (f) => f.id?.toString() === val.toString() || f.ulid?.toString() === val.toString()
+                        );
+                        const cycles = cropCycles.filter(
+                          (c) =>
+                            c.farm_id.toString() === val.toString() ||
+                            (selectedFarm?.id != null && c.farm_id.toString() === selectedFarm.id.toString())
+                        );
                         if (cycles.length === 1 && cycles[0]) {
                           setCropCycleId((cycles[0].ulid || cycles[0].id || '').toString());
                         } else {
@@ -810,24 +820,25 @@ export default function SalesScreen() {
                     emptyMessage={t('No farms found')}
                   />
 
-                  <SearchableSelect
-                    label={t('Select Crop Cycle')}
-                    required
-                    placeholder={farmId ? t('Select Crop Cycle') : t('Select a farm first')}
-                    searchPlaceholder={t('Search active crop cycles...')}
-                    items={filteredModalCropCycles.map((cc) => {
-                      const cropName = cc.crop_name || cc.crop_type || t('Crop');
-                      return {
-                        value: (cc.ulid || cc.id || '').toString(),
-                        label: `${cropName} (${cc.season_name || t('Active')})`,
-                        icon: 'leaf-outline',
-                      };
-                    })}
-                    value={cropCycleId || null}
-                    onSelect={(val) => setCropCycleId(val || '')}
-                    disabled={!farmId}
-                    emptyMessage={farmId ? t('Selected farm has no active crop cycles') : t('Please select a farm first')}
-                  />
+                  {Boolean(farmId) && (
+                    <SearchableSelect
+                      label={t('Select Crop Cycle')}
+                      required
+                      placeholder={t('Select Crop Cycle')}
+                      searchPlaceholder={t('Search active crop cycles...')}
+                      items={filteredModalCropCycles.map((cc) => {
+                        const cropName = cc.crop_name || cc.crop_type || t('Crop');
+                        return {
+                          value: (cc.ulid || cc.id || '').toString(),
+                          label: `${cropName} (${cc.season_name || t('Active')})`,
+                          icon: 'leaf-outline',
+                        };
+                      })}
+                      value={cropCycleId || null}
+                      onSelect={(val) => setCropCycleId(val || '')}
+                      emptyMessage={t('Selected farm has no active crop cycles')}
+                    />
+                  )}
 
                   {/* Buyer / Trader Selector with Quick-Create */}
                   <SearchableSelect
@@ -846,7 +857,7 @@ export default function SalesScreen() {
                     onSelect={(val) => {
                       setBuyerId(val || '');
                       const chosen = buyers.find((b) => (b.ulid || b.id).toString() === String(val));
-                      if (chosen) setBuyerName(chosen.name);
+                      setBuyerName(chosen ? chosen.name : '');
                     }}
                     headerRight={
                       <TouchableOpacity
@@ -859,22 +870,6 @@ export default function SalesScreen() {
                       </TouchableOpacity>
                     }
                     emptyMessage={t('No registered buyers found')}
-                  />
-
-                  <TextInput
-                    style={[styles.input, { marginTop: spacing.xs }]}
-                    placeholder={t('Or custom trader name...')}
-                    placeholderTextColor={colors.slate400}
-                    value={buyerName}
-                    onChangeText={(val) => {
-                      setBuyerName(val);
-                      const match = buyers.find((b) => b.name.toLowerCase() === val.toLowerCase());
-                      if (match) {
-                        setBuyerId((match.ulid || match.id).toString());
-                      } else {
-                        setBuyerId('');
-                      }
-                    }}
                   />
 
                   <View style={{ marginTop: spacing.md }}>
@@ -919,43 +914,23 @@ export default function SalesScreen() {
                   {/* Quantity Unit */}
                   <View style={{ marginTop: spacing.sm }}>
                     <Text style={styles.inputLabel}>{t('Quantity Unit')} *</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="BAG"
-                      placeholderTextColor={colors.slate400}
-                      value={quantityUnit}
-                      onChangeText={setQuantityUnit}
+                    <QuickChipGroup
+                      options={HARVEST_UNIT_OPTIONS.map((u) => ({
+                        label: t(u.labelKey),
+                        value: u.key,
+                      }))}
+                      selectedValue={quantityUnit.toLowerCase()}
+                      onSelect={(val) => setQuantityUnit(val)}
                     />
-                    <View style={styles.unitChipsRow}>
-                      {COMMON_UNITS.map((u) => (
-                        <TouchableOpacity
-                          key={u}
-                          style={[
-                            styles.unitChip,
-                            quantityUnit === u && styles.unitChipActive,
-                          ]}
-                          onPress={() => setQuantityUnit(u)}
-                        >
-                          <Text
-                            style={[
-                              styles.unitChipText,
-                              quantityUnit === u && styles.unitChipTextActive,
-                            ]}
-                          >
-                            {u}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
                   </View>
 
                   {!hasGrades ? (
                     <>
                       <ModernInput
-                        label={`${t('Total Quantity')} (${quantityUnit || 'units'})`}
+                        label={`${t('Total Quantity')} (${unitLabel})`}
                         required
-                        suffix={quantityUnit || 'units'}
-                        placeholder="e.g. 50"
+                        suffix={unitLabel}
+                        placeholder="50"
                         keyboardType="decimal-pad"
                         value={totalQuantity}
                         onChangeText={setTotalQuantity}
@@ -963,11 +938,11 @@ export default function SalesScreen() {
                       />
 
                       <ModernInput
-                        label={`${t('Rate')} (per ${quantityUnit || 'unit'})`}
+                        label={`${t('Rate')} (${t('per')} ${unitLabel})`}
                         required
                         prefix="₹"
-                        suffix={`/${quantityUnit || 'unit'}`}
-                        placeholder="e.g. 450"
+                        suffix={`/${unitLabel}`}
+                        placeholder="450"
                         keyboardType="decimal-pad"
                         value={rate}
                         onChangeText={setRate}
@@ -980,7 +955,7 @@ export default function SalesScreen() {
                         <View style={{ flex: 1 }}>
                           <Text style={styles.gradesCardTitle}>{t('Grades Breakdown')}</Text>
                           <Text style={styles.gradesCardSubtitle}>
-                            {t('Total')}: {gradesTotalQty.toFixed(1)} {quantityUnit} • ₹{gradesGross.toFixed(2)}
+                            {t('Total')}: {gradesTotalQty.toFixed(1)} {unitLabel} • ₹{gradesGross.toFixed(2)}
                           </Text>
                         </View>
                         <TouchableOpacity
@@ -1019,7 +994,7 @@ export default function SalesScreen() {
                                           grade.grade_name === opt.value && styles.gradePillTextActive,
                                         ]}
                                       >
-                                        {opt.label.replace('Grade ', '')}
+                                        {opt.value.replace('_plus', '+').toUpperCase()}
                                       </Text>
                                     </TouchableOpacity>
                                   ))}
@@ -1035,7 +1010,7 @@ export default function SalesScreen() {
 
                             <View style={styles.gradeInputsRow}>
                               <View style={{ flex: 1, marginRight: spacing.xs }}>
-                                <Text style={styles.gradeFieldLabel}>{t('QUANTITY')} ({quantityUnit})</Text>
+                                <Text style={styles.gradeFieldLabel}>{t('QUANTITY')} ({unitLabel})</Text>
                                 <TextInput
                                   style={[styles.input, styles.compactInput]}
                                   placeholder="0"
@@ -1103,31 +1078,12 @@ export default function SalesScreen() {
                           />
                           <TextInput
                             style={[styles.input, styles.chargeValInput]}
-                            placeholder={t('Amount')}
+                            placeholder={`₹ ${t('Amount')}`}
                             placeholderTextColor={colors.slate400}
                             keyboardType="decimal-pad"
                             value={charge.value}
                             onChangeText={(val) => handleUpdateChargeField(idx, 'value', val)}
                           />
-                          <TouchableOpacity
-                            style={[
-                              styles.chargeTypeToggle,
-                              charge.type === 'percentage'
-                                ? styles.chargeTypeTogglePercent
-                                : styles.chargeTypeToggleFlat,
-                            ]}
-                            onPress={() =>
-                              handleUpdateChargeField(
-                                idx,
-                                'type',
-                                charge.type === 'flat' ? 'percentage' : 'flat'
-                              )
-                            }
-                          >
-                            <Text style={styles.chargeTypeToggleText}>
-                              {charge.type === 'percentage' ? '%' : '₹'}
-                            </Text>
-                          </TouchableOpacity>
                           <TouchableOpacity
                             onPress={() => handleRemoveChargeLine(idx)}
                             style={styles.removeChargeBtn}
@@ -1235,7 +1191,7 @@ export default function SalesScreen() {
                                 <Text style={styles.summaryGradeBadgeText}>{g.grade_name.toUpperCase()}</Text>
                               </View>
                               <Text style={styles.summaryGradeQty}>
-                                {g.quantity} {quantityUnit} × ₹{g.rate}
+                                {g.quantity} {unitLabel} × ₹{g.rate}
                               </Text>
                               <Text style={styles.summaryGradeSub}>₹{sub.toFixed(2)}</Text>
                             </View>
@@ -1245,7 +1201,7 @@ export default function SalesScreen() {
                         <View style={styles.summaryRow}>
                           <Text style={[styles.summaryLabel, { fontWeight: '700' }]}>{t('Total Quantity')}</Text>
                           <Text style={[styles.summaryValue, { fontWeight: '700' }]}>
-                            {gradesTotalQty.toFixed(1)} {quantityUnit}
+                            {gradesTotalQty.toFixed(1)} {unitLabel}
                           </Text>
                         </View>
                         <View style={styles.summaryRow}>
@@ -1260,13 +1216,13 @@ export default function SalesScreen() {
                         <View style={styles.summaryRow}>
                           <Text style={styles.summaryLabel}>{t('QUANTITY')}</Text>
                           <Text style={styles.summaryValue}>
-                            {totalQuantity} {quantityUnit}
+                            {totalQuantity} {unitLabel}
                           </Text>
                         </View>
                         <View style={styles.summaryRow}>
                           <Text style={styles.summaryLabel}>{t('Rate')}</Text>
                           <Text style={styles.summaryValue}>
-                            ₹{rate} / {quantityUnit}
+                            ₹{rate} / {unitLabel}
                           </Text>
                         </View>
                         <View style={styles.summaryTableDivider} />
@@ -1290,12 +1246,11 @@ export default function SalesScreen() {
                       <Text style={styles.noDeductionsNotice}>{t('No deductions or mandi charges recorded.')}</Text>
                     ) : (
                       charges.map((c, idx) => {
-                        const val = parseFloat(c.value) || 0;
-                        const amt = c.type === 'percentage' ? (calcGross * val) / 100 : val;
+                        const amt = parseFloat(c.value) || 0;
                         return (
                           <View key={idx} style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>
-                              {c.charge_name || t('Charge')} {c.type === 'percentage' ? `(${c.value}%)` : ''}
+                              {c.charge_name || t('Charge')}
                             </Text>
                             <Text style={[styles.summaryValue, { color: colors.danger, fontWeight: '700' }]}>
                               -₹{amt.toFixed(2)}
@@ -1345,15 +1300,19 @@ export default function SalesScreen() {
                       style={[styles.modalBtn, styles.cancelBtn]}
                       onPress={() => setSaleModalVisible(false)}
                     >
-                      <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
+                      <Text style={styles.cancelBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                        {t('Cancel')}
+                      </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.modalBtn, styles.saveBtn]}
+                      style={[styles.modalBtn, styles.saveBtn, styles.primaryStepBtn]}
                       onPress={() => {
                         if (validateStep1()) setFormStep(2);
                       }}
                     >
-                      <Text style={styles.saveBtnText}>{t('Next: Quantity & Rates')}</Text>
+                      <Text style={styles.saveBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                        {t('Next: Quantity & Rates')}
+                      </Text>
                       <Ionicons name="arrow-forward" size={16} color={colors.white} />
                     </TouchableOpacity>
                   </>
@@ -1364,15 +1323,19 @@ export default function SalesScreen() {
                       onPress={() => setFormStep(1)}
                     >
                       <Ionicons name="arrow-back" size={16} color={colors.slate700} />
-                      <Text style={styles.cancelBtnText}>{t('Back')}</Text>
+                      <Text style={styles.cancelBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                        {t('Back')}
+                      </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.modalBtn, styles.saveBtn]}
+                      style={[styles.modalBtn, styles.saveBtn, styles.primaryStepBtn]}
                       onPress={() => {
                         if (validateStep2()) setFormStep(3);
                       }}
                     >
-                      <Text style={styles.saveBtnText}>{t('Next: Review Summary')}</Text>
+                      <Text style={styles.saveBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                        {t('Next: Review Summary')}
+                      </Text>
                       <Ionicons name="arrow-forward" size={16} color={colors.white} />
                     </TouchableOpacity>
                   </>
@@ -1383,14 +1346,18 @@ export default function SalesScreen() {
                       onPress={() => setFormStep(2)}
                     >
                       <Ionicons name="arrow-back" size={16} color={colors.slate700} />
-                      <Text style={styles.cancelBtnText}>{t('Back')}</Text>
+                      <Text style={styles.cancelBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                        {t('Back')}
+                      </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.modalBtn, styles.saveBtn, { backgroundColor: colors.primaryDark }]}
+                      style={[styles.modalBtn, styles.saveBtn, styles.primaryStepBtn, { backgroundColor: colors.primaryDark }]}
                       onPress={handleSaveSale}
                     >
                       <Ionicons name="checkmark-circle-outline" size={18} color={colors.white} />
-                      <Text style={styles.saveBtnText}>{t('Confirm & Save Sale')}</Text>
+                      <Text style={styles.saveBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                        {t('Confirm & Save Sale')}
+                      </Text>
                     </TouchableOpacity>
                   </>
                 )}
@@ -2174,18 +2141,24 @@ const styles = StyleSheet.create({
   modalBtn: {
     flex: 1,
     height: 48,
+    paddingHorizontal: 12,
     borderRadius: radius.md,
     justifyContent: 'center',
     alignItems: 'center',
     flexDirection: 'row',
     gap: 6,
   },
+  primaryStepBtn: {
+    flex: 1.7,
+  },
   cancelBtn: {
     backgroundColor: colors.slate100,
   },
   cancelBtnText: {
     ...typography.title3,
+    fontSize: 14,
     color: colors.slate700,
+    flexShrink: 1,
   },
   saveBtn: {
     backgroundColor: colors.primary,
@@ -2193,7 +2166,9 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     ...typography.title3,
+    fontSize: 14,
     color: colors.white,
+    flexShrink: 1,
   },
   fullPreviewBackdrop: {
     flex: 1,
