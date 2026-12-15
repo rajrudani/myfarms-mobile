@@ -38,6 +38,7 @@ import {
   ModernInput,
   EmptyState,
   ConfirmModal,
+  KeyboardModalOverlay,
 } from '../../src/components/ui';
 
 export default function CropCyclesScreen() {
@@ -581,13 +582,11 @@ export default function CropCyclesScreen() {
         visible={createModalVisible}
         onRequestClose={() => setCreateModalVisible(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <ScrollView
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ paddingBottom: 24 }}
             >
               <View style={styles.modalHeaderRow}>
@@ -743,7 +742,7 @@ export default function CropCyclesScreen() {
               </View>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* View & Manage Detail Modal */}
@@ -753,13 +752,11 @@ export default function CropCyclesScreen() {
         visible={detailModalVisible}
         onRequestClose={() => setDetailModalVisible(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <ScrollView
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ paddingBottom: 24 }}
             >
               <View style={styles.modalHeaderRow}>
@@ -1028,7 +1025,7 @@ export default function CropCyclesScreen() {
               )}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardModalOverlay>
       </Modal>
       {/* Confirm Delete Bottom Sheet Modal */}
       <ConfirmModal

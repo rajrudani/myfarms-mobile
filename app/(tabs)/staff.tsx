@@ -51,13 +51,12 @@ const ROLE_OPTIONS: ChipOption<StaffRoleValue>[] = [
   { label: 'Consultant', value: 'Consultant' },
 ];
 
-const PAYMENT_METHOD_OPTIONS: ChipOption<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>[] = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'GPay', value: 'google_pay' },
-  { label: 'PhonePe', value: 'phonepe' },
-  { label: 'UPI', value: 'other_upi' },
-  { label: 'Bank', value: 'bank_transfer' },
-];
+import { PWA_PAYMENT_METHOD_OPTIONS } from '../../src/constants/expenseOptions';
+
+const PAYMENT_METHOD_OPTIONS: ChipOption<string>[] = PWA_PAYMENT_METHOD_OPTIONS.map((m) => ({
+  label: m.fallback,
+  value: m.value,
+}));
 
 export default function StaffScreen() {
   const router = useRouter();
@@ -136,7 +135,7 @@ export default function StaffScreen() {
   // Add Payment Form State
   const [payStaffId, setPayStaffId] = useState<number | null>(null);
   const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>('cash');
+  const [payMethod, setPayMethod] = useState<string>('cash');
   const [payNotes, setPayNotes] = useState('');
   const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
   const [payGivenBy, setPayGivenBy] = useState<number | null>(null);
@@ -1052,15 +1051,6 @@ export default function StaffScreen() {
             <TouchableOpacity style={styles.arrowBtn} onPress={handleNextDay} activeOpacity={0.7}>
               <Ionicons name="chevron-forward" size={20} color={colors.slate700} />
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.markAllBtn}
-              onPress={handleMarkAllPresent}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="checkmark-done" size={15} color={colors.primaryDark} />
-              <Text style={styles.markAllBtnText}>{t('All Present')}</Text>
-            </TouchableOpacity>
           </View>
 
           {/* Quick Metrics Ticker */}
@@ -1433,7 +1423,7 @@ export default function StaffScreen() {
               <Ionicons name="information-circle-outline" size={16} color="#1e40af" />
               <Text style={styles.roleInfoText}>{t('Owners automatically have full access to all farms.')}</Text>
             </View>
-          ) : newStaffRole === 'Worker' ? (
+          ) : (
             <SearchableSelect
               label="Assigned Farm"
               required
@@ -1447,24 +1437,6 @@ export default function StaffScreen() {
               }))}
               value={newStaffFarms[0] ?? null}
               onSelect={(val) => setNewStaffFarms(val ? [val] : [])}
-              containerStyle={{ marginTop: spacing.md }}
-              emptyMessage="No farms found"
-            />
-          ) : (
-            <SearchableSelect
-              label="Assigned Farms"
-              required
-              multiple
-              placeholder="Select assigned farms"
-              searchPlaceholder="Search farms to assign..."
-              items={farms.map((f) => ({
-                value: Number(f.id),
-                label: f.name,
-                sublabel: `${f.area} ${f.area_unit}`,
-                icon: 'business-outline',
-              }))}
-              selectedValues={newStaffFarms}
-              onMultiSelect={setNewStaffFarms}
               containerStyle={{ marginTop: spacing.md }}
               emptyMessage="No farms found"
             />
@@ -2396,17 +2368,7 @@ export default function StaffScreen() {
                   <View style={styles.filterDropdownTriggerLeft}>
                     <Ionicons name="card-outline" size={18} color="#16a34a" />
                     <Text style={styles.filterDropdownTriggerText} numberOfLines={1}>
-                      {paymentMethodFilter === 'cash'
-                        ? 'Cash'
-                        : paymentMethodFilter === 'google_pay'
-                        ? 'Google Pay'
-                        : paymentMethodFilter === 'phonepe'
-                        ? 'PhonePe'
-                        : paymentMethodFilter === 'other_upi'
-                        ? 'UPI'
-                        : paymentMethodFilter === 'bank_transfer'
-                        ? 'Bank Transfer'
-                        : t('All Methods')}
+                      {PWA_PAYMENT_METHOD_OPTIONS.find((m) => m.value === paymentMethodFilter)?.fallback || t('All Methods')}
                     </Text>
                   </View>
                   <Ionicons
@@ -2420,11 +2382,7 @@ export default function StaffScreen() {
                   <View style={styles.filterDropdownMenu}>
                     {[
                       { label: t('All Methods'), value: 'all' },
-                      { label: 'Cash', value: 'cash' },
-                      { label: 'Google Pay', value: 'google_pay' },
-                      { label: 'PhonePe', value: 'phonepe' },
-                      { label: 'UPI', value: 'other_upi' },
-                      { label: 'Bank Transfer', value: 'bank_transfer' },
+                      ...PWA_PAYMENT_METHOD_OPTIONS.map((m) => ({ label: t(m.fallback), value: m.value })),
                     ].map((opt) => (
                       <TouchableOpacity
                         key={opt.value}

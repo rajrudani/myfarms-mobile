@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { notesApi, NoteFilters } from '../../src/api/notes';
 import { NoteReminder, NoteReminderStatus } from '../../src/types';
 import { extractErrorMessage } from '../../src/api/client';
@@ -107,6 +107,12 @@ export default function NotesScreen() {
       }
     },
     [search, statusFilter, typeFilter, t]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchNotes(1, false);
+    }, [fetchNotes])
   );
 
   useEffect(() => {
@@ -598,7 +604,7 @@ export default function NotesScreen() {
         title={notifyEnabled ? t('New Reminder') : t('New Note')}
         maxHeight="88%"
       >
-        <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <ModernInput
             label={t('Title')}
             required
@@ -634,34 +640,18 @@ export default function NotesScreen() {
             />
           </View>
 
-          {/* Notify At Date Picker with Presets */}
+          {/* Notify At Date Picker (today or future only) */}
           {notifyEnabled && (
             <View style={styles.modalNotifyBox}>
               <ModernDatePicker
-                label={t('Notification Date')}
+                label={t('Notify At')}
                 required
                 value={notifyAt}
                 onChange={setNotifyAt}
+                minDate={new Date().toISOString().split('T')[0]}
               />
             </View>
           )}
-
-          {/* Status Selector */}
-          <Text style={styles.modalLabel}>{t('Status')}</Text>
-          <View style={styles.statusChipsRow}>
-            {(['active', 'completed', 'overdue', 'inactive'] as NoteReminderStatus[]).map((st) => (
-              <TouchableOpacity
-                key={st}
-                style={[styles.statusChip, status === st && styles.statusChipActive]}
-                onPress={() => setStatus(st)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.statusChipText, status === st && styles.statusChipActiveText]}>
-                  {t(st.charAt(0).toUpperCase() + st.slice(1)).toUpperCase()}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
 
           {/* Attachment Picker */}
           <View style={{ marginTop: 12 }}>

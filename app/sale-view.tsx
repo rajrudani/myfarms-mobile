@@ -31,6 +31,26 @@ import { formatCurrency, formatQuantity } from '../src/utils/formatters';
 import { useToast } from '../src/context/ToastContext';
 import { ModalSheet, ModernInput, ConfirmModal } from '../src/components/ui';
 
+const GRADE_PRESET_OPTIONS = [
+  { label: 'Grade A+', value: 'a_plus' },
+  { label: 'Grade A', value: 'a' },
+  { label: 'Grade B+', value: 'b_plus' },
+  { label: 'Grade B', value: 'b' },
+  { label: 'Grade C+', value: 'c_plus' },
+  { label: 'Grade C', value: 'c' },
+  { label: 'Grade D', value: 'd' },
+];
+
+const formatGradeTitle = (raw?: string) => {
+  if (!raw) return '';
+  const match = GRADE_PRESET_OPTIONS.find((o) => o.value === raw.toLowerCase());
+  if (match) return match.label;
+  return raw
+    .replace(/_plus/gi, '+')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
 export const getAbsoluteImageUrl = (urlPath?: string | null) => {
   if (!urlPath) return undefined;
   if (urlPath.startsWith('http://') || urlPath.startsWith('https://')) {
@@ -194,14 +214,14 @@ export default function SaleViewScreen() {
         sale.charges.map((c) => ({
           id: c.id,
           charge_name: c.charge_name,
-          type: (c.type === 'percent' || c.type === 'percentage') ? 'percentage' : 'flat',
+          type: 'flat',
           value: c.value ? c.value.toString() : '',
           applies_on: c.applies_on === 'final' ? 'final' : 'gross',
         }))
       );
     } else {
       setChargeRows([
-        { charge_name: 'Mandi Cess / Market Fee', type: 'percentage', value: '1.5', applies_on: 'gross' },
+        { charge_name: 'Mandi Cess / Market Fee', type: 'flat', value: '', applies_on: 'gross' },
         { charge_name: 'Hamali / Labour', type: 'flat', value: '', applies_on: 'gross' },
       ]);
     }
@@ -485,11 +505,11 @@ export default function SaleViewScreen() {
           {sale.has_grades && sale.grades && sale.grades.length > 0 ? (
             <View style={styles.deductionList}>
               {sale.grades.map((g, idx) => {
-                const gradeLabel = g.grade_name ? g.grade_name.toUpperCase().replace('_', '+') : `#${idx + 1}`;
+                const gradeLabel = g.grade_name ? formatGradeTitle(g.grade_name) : `${t('Grade')} #${idx + 1}`;
                 return (
                   <View key={g.id || idx} style={styles.deductionRow}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.deductionName}>{t('Grade')} {gradeLabel}</Text>
+                      <Text style={styles.deductionName}>{t(gradeLabel)}</Text>
                       <Text style={styles.produceSub}>
                         {g.quantity} {unit}
                         {permissions.canViewFinancials(user) ? ` @ ₹${g.rate}/${unit}` : ''}
@@ -625,7 +645,7 @@ export default function SaleViewScreen() {
             {permissions.canManageCommercials(user) && (
               <TouchableOpacity
                 style={styles.outlineActionBtn}
-                onPress={() => setEditModalVisible(true)}
+                onPress={() => router.push({ pathname: '/sales', params: { edit_ulid: sale.ulid } })}
                 activeOpacity={0.8}
               >
                 <Ionicons name="create-outline" size={18} color="#166534" />
@@ -781,40 +801,45 @@ export default function SaleViewScreen() {
                     <Text style={styles.inputMiniLabel}>{t('Grade Name')}</Text>
                     <TextInput
                       style={styles.inputSmall}
-                      value={row.grade_name}
+                      value={formatGradeTitle(row.grade_name)}
                       onChangeText={(text) => {
                         const newRows = [...gradeRows];
                         newRows[idx].grade_name = text;
                         setGradeRows(newRows);
                       }}
-                      placeholder="e.g. A+, A, B, Rejection"
+                      placeholder="e.g. Grade A+, Grade A, Grade B+"
                       placeholderTextColor="#94a3b8"
                     />
                     <View style={styles.chipQuickRow}>
-                      {['A+', 'A', 'B+', 'B', 'C', 'Reject'].map((preset) => (
-                        <TouchableOpacity
-                          key={preset}
-                          style={[
-                            styles.quickChip,
-                            row.grade_name === preset && styles.quickChipActive,
-                          ]}
-                          onPress={() => {
-                            const newRows = [...gradeRows];
-                            newRows[idx].grade_name = preset;
-                            setGradeRows(newRows);
-                          }}
-                          activeOpacity={0.7}
-                        >
-                          <Text
+                      {GRADE_PRESET_OPTIONS.map((preset) => {
+                        const isSelected =
+                          row.grade_name.toLowerCase() === preset.value ||
+                          formatGradeTitle(row.grade_name).toLowerCase() === preset.label.toLowerCase();
+                        return (
+                          <TouchableOpacity
+                            key={preset.value}
                             style={[
-                              styles.quickChipText,
-                              row.grade_name === preset && styles.quickChipTextActive,
+                              styles.quickChip,
+                              isSelected && styles.quickChipActive,
                             ]}
+                            onPress={() => {
+                              const newRows = [...gradeRows];
+                              newRows[idx].grade_name = preset.value;
+                              setGradeRows(newRows);
+                            }}
+                            activeOpacity={0.7}
                           >
-                            {preset}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
+                            <Text
+                              style={[
+                                styles.quickChipText,
+                                isSelected && styles.quickChipTextActive,
+                              ]}
+                            >
+                              {t(preset.label)}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
 
                     <View style={styles.rowTwoCols}>
@@ -957,72 +982,21 @@ export default function SaleViewScreen() {
                 ))}
               </View>
 
-              <View style={styles.rowTwoCols}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputMiniLabel}>{t('Type')}</Text>
-                  <View style={styles.typeSegmentRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.typeSegmentBtn,
-                        charge.type === 'flat' && styles.typeSegmentBtnActive,
-                      ]}
-                      onPress={() => {
-                        const newRows = [...chargeRows];
-                        newRows[idx].type = 'flat';
-                        setChargeRows(newRows);
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Text
-                        style={[
-                          styles.typeSegmentText,
-                          charge.type === 'flat' && styles.typeSegmentTextActive,
-                        ]}
-                      >
-                        Fixed (₹)
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[
-                        styles.typeSegmentBtn,
-                        charge.type === 'percentage' && styles.typeSegmentBtnActive,
-                      ]}
-                      onPress={() => {
-                        const newRows = [...chargeRows];
-                        newRows[idx].type = 'percentage';
-                        setChargeRows(newRows);
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Text
-                        style={[
-                          styles.typeSegmentText,
-                          charge.type === 'percentage' && styles.typeSegmentTextActive,
-                        ]}
-                      >
-                        Percent (%)
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputMiniLabel}>
-                    {charge.type === 'percentage' ? t('Rate (%)') : t('Amount (₹)')}
-                  </Text>
-                  <TextInput
-                    style={styles.inputSmall}
-                    value={charge.value}
-                    onChangeText={(text) => {
-                      const newRows = [...chargeRows];
-                      newRows[idx].value = text;
-                      setChargeRows(newRows);
-                    }}
-                    keyboardType="decimal-pad"
-                    placeholder="0.00"
-                    placeholderTextColor="#94a3b8"
-                  />
-                </View>
+              <View style={{ marginTop: spacing.xs }}>
+                <Text style={styles.inputMiniLabel}>{t('Amount (₹)')}</Text>
+                <TextInput
+                  style={styles.inputSmall}
+                  value={charge.value}
+                  onChangeText={(text) => {
+                    const newRows = [...chargeRows];
+                    newRows[idx].type = 'flat';
+                    newRows[idx].value = text;
+                    setChargeRows(newRows);
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  placeholderTextColor="#94a3b8"
+                />
               </View>
             </View>
           ))}

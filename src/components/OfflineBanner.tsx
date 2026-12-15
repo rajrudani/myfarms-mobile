@@ -1,19 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { onNetworkStatusChange, notifyNetworkStatus, apiClient } from '../api/client';
 import { onQueueChange, offlineSync } from '../utils/offlineSync';
 import { useTranslation } from '../i18n/I18nContext';
 
 export const OfflineBanner: React.FC = () => {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const topPad = Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0);
+
   const [isOffline, setIsOffline] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [restored, setRestored] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
-    // Check initial queue
     offlineSync.getQueue().then((q) => setPendingCount(q.length));
 
     const unsubscribeQueue = onQueueChange((count) => {
@@ -44,12 +47,14 @@ export const OfflineBanner: React.FC = () => {
       await apiClient.get('/me', { timeout: 4000 });
       notifyNetworkStatus(true);
       setIsOffline(false);
+      await offlineSync.flush();
       setRestored(true);
       setTimeout(() => setRestored(false), 3000);
     } catch (e: any) {
       if (e.response) {
         notifyNetworkStatus(true);
         setIsOffline(false);
+        await offlineSync.flush();
         setRestored(true);
         setTimeout(() => setRestored(false), 3000);
       } else {
@@ -62,8 +67,8 @@ export const OfflineBanner: React.FC = () => {
 
   if (restored) {
     return (
-      <View style={[styles.banner, styles.restoredBanner]}>
-        <Ionicons name="checkmark-circle" size={15} color="#15803d" />
+      <View style={[styles.banner, styles.restoredBanner, { paddingTop: topPad > 0 ? topPad + 4 : 8 }]}>
+        <Ionicons name="checkmark-circle" size={16} color="#15803d" />
         <Text style={[styles.bannerText, styles.restoredText]}>
           {pendingCount > 0
             ? t('Connection restored - syncing offline records...')
@@ -77,24 +82,47 @@ export const OfflineBanner: React.FC = () => {
     return null;
   }
 
+  const isQueueOnly = !isOffline && pendingCount > 0;
+
   return (
-    <View style={[styles.banner, styles.offlineBanner]}>
-      <Ionicons name="cloud-offline-outline" size={16} color="#b45309" />
-      <Text style={[styles.bannerText, styles.offlineText]} numberOfLines={1}>
-        {pendingCount > 0
-          ? `${t('Working Offline')} (${pendingCount} ${t('pending')})`
-          : t('Working offline (Using cached data)')}
-      </Text>
+    <View
+      style={[
+        styles.banner,
+        isQueueOnly ? styles.syncBanner : styles.offlineBanner,
+        { paddingTop: topPad > 0 ? topPad + 4 : 8 },
+      ]}
+    >
+      <View style={[styles.iconPill, isQueueOnly ? styles.syncIconPill : styles.offlineIconPill]}>
+        <Ionicons
+          name={isQueueOnly ? 'sync-outline' : 'cloud-offline-outline'}
+          size={15}
+          color={isQueueOnly ? '#1d4ed8' : '#b45309'}
+        />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text
+          style={[styles.bannerText, isQueueOnly ? styles.syncText : styles.offlineText]}
+          numberOfLines={1}
+        >
+          {isQueueOnly
+            ? `${pendingCount} ${t('pending')} ${t('Sync')}`
+            : pendingCount > 0
+            ? `${t('Working Offline')} • ${pendingCount} ${t('pending')}`
+            : t('Working offline (Using cached data)')}
+        </Text>
+      </View>
       <TouchableOpacity
-        style={styles.retryBtn}
+        style={[styles.actionBtn, isQueueOnly ? styles.syncActionBtn : styles.offlineActionBtn]}
         onPress={handleManualCheck}
         disabled={retrying}
-        activeOpacity={0.7}
+        activeOpacity={0.75}
       >
         {retrying ? (
-          <ActivityIndicator size="small" color="#b45309" />
+          <ActivityIndicator size="small" color={isQueueOnly ? '#1d4ed8' : '#78350f'} />
         ) : (
-          <Text style={styles.retryText}>{t('Retry')}</Text>
+          <Text style={[styles.actionText, isQueueOnly ? styles.syncActionText : styles.offlineActionText]}>
+            {isQueueOnly ? t('Sync Now') : t('Retry')}
+          </Text>
         )}
       </TouchableOpacity>
     </View>
@@ -105,45 +133,74 @@ const styles = StyleSheet.create({
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 16,
-    gap: 8,
+    paddingBottom: 9,
+    paddingHorizontal: 14,
+    gap: 10,
     zIndex: 9999,
   },
   offlineBanner: {
-    backgroundColor: '#fef3c7',
+    backgroundColor: '#fffbeb',
     borderBottomWidth: 1,
     borderBottomColor: '#fde68a',
   },
-  offlineText: {
-    color: '#92400e',
-    fontWeight: '600',
-    fontSize: 12,
-    flex: 1,
+  syncBanner: {
+    backgroundColor: '#eff6ff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#bfdbfe',
   },
   restoredBanner: {
     backgroundColor: '#dcfce7',
     borderBottomWidth: 1,
     borderBottomColor: '#bbf7d0',
+    justifyContent: 'center',
+  },
+  iconPill: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  offlineIconPill: {
+    backgroundColor: '#fef3c7',
+  },
+  syncIconPill: {
+    backgroundColor: '#dbeafe',
+  },
+  bannerText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  offlineText: {
+    color: '#92400e',
+  },
+  syncText: {
+    color: '#1e40af',
   },
   restoredText: {
     color: '#166534',
-    fontWeight: '600',
-    fontSize: 12,
   },
-  bannerText: {
-    fontSize: 12,
+  actionBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    minWidth: 62,
+    alignItems: 'center',
   },
-  retryBtn: {
+  offlineActionBtn: {
     backgroundColor: '#fde68a',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 6,
   },
-  retryText: {
-    fontSize: 11,
+  syncActionBtn: {
+    backgroundColor: '#dbeafe',
+  },
+  actionText: {
+    fontSize: 11.5,
     fontWeight: '700',
+  },
+  offlineActionText: {
     color: '#78350f',
+  },
+  syncActionText: {
+    color: '#1e3a8a',
   },
 });

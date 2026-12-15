@@ -26,7 +26,7 @@ import { extractErrorMessage } from '../src/api/client';
 import { useAuth } from '../src/hooks/useAuth';
 import { permissions } from '../src/utils/permissions';
 import { useToast } from '../src/context/ToastContext';
-import { ConfirmModal, ModalSheet, ModernInput, QuickChipGroup, ChipOption } from '../src/components/ui';
+import { ConfirmModal, ModalSheet, ModernInput, QuickChipGroup, ChipOption, SearchableSelect } from '../src/components/ui';
 import { useTranslation } from '../src/i18n/I18nContext';
 import { colors, spacing } from '../src/theme/tokens';
 
@@ -148,6 +148,7 @@ export default function FarmViewScreen() {
 
   // Danger Zone Accordion State
   const [dangerZoneExpanded, setDangerZoneExpanded] = useState(false);
+  const [statusConfirmVisible, setStatusConfirmVisible] = useState(false);
 
   // General Activities Pagination State (5 per page)
   const [activities, setActivities] = useState<FarmActivity[]>([]);
@@ -181,6 +182,7 @@ export default function FarmViewScreen() {
   // Create Staff Form State
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<'Worker' | 'Manager' | 'Supervisor' | 'Consultant'>('Worker');
+  const [newStaffFamilyHeadId, setNewStaffFamilyHeadId] = useState<number | null>(null);
   const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffUsername, setNewStaffUsername] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
@@ -430,6 +432,7 @@ export default function FarmViewScreen() {
       showToast(extractErrorMessage(error), 'error');
     } finally {
       setUpdatingFarm(false);
+      setStatusConfirmVisible(false);
     }
   };
 
@@ -570,10 +573,11 @@ export default function FarmViewScreen() {
       const payload = {
         name: newStaffName.trim(),
         roles: [newStaffRole],
-        phone: newStaffPhone.trim() || undefined,
-        username: newStaffUsername.trim() || undefined,
-        email: newStaffEmail.trim() || undefined,
-        password: newStaffPassword.trim() || undefined,
+        family_head_id: newStaffRole === 'Worker' ? (newStaffFamilyHeadId || undefined) : undefined,
+        phone: newStaffRole !== 'Worker' ? (newStaffPhone.trim() || undefined) : undefined,
+        username: newStaffRole !== 'Worker' ? (newStaffUsername.trim() || undefined) : undefined,
+        email: newStaffRole !== 'Worker' ? (newStaffEmail.trim() || undefined) : undefined,
+        password: newStaffRole !== 'Worker' ? (newStaffPassword.trim() || undefined) : undefined,
         farms: [Number(farm.id)],
         status: true,
       };
@@ -591,6 +595,7 @@ export default function FarmViewScreen() {
 
       setNewStaffName('');
       setNewStaffRole('Worker');
+      setNewStaffFamilyHeadId(null);
       setNewStaffPhone('');
       setNewStaffUsername('');
       setNewStaffEmail('');
@@ -1060,8 +1065,8 @@ export default function FarmViewScreen() {
               {t('Staff Members')} <Text style={styles.sectionTitleCount}>({staffTotal})</Text>
             </Text>
             <TouchableOpacity style={styles.inlineActionBtn} onPress={handleOpenAddStaffModal} activeOpacity={0.7}>
-              <Ionicons name="add" size={16} color="#166534" />
-              <Text style={styles.inlineActionBtnText}>{t('Add Staff')}</Text>
+              <Ionicons name="people-outline" size={16} color="#166534" />
+              <Text style={styles.inlineActionBtnText}>{t('Manage Staff')}</Text>
             </TouchableOpacity>
           </View>
 
@@ -1100,8 +1105,8 @@ export default function FarmViewScreen() {
                   onPress={handleOpenAddStaffModal}
                   activeOpacity={0.7}
                 >
-                  <Ionicons name="add" size={16} color="#166534" />
-                  <Text style={styles.inlineActionBtnText}>{t('Add Staff')}</Text>
+                  <Ionicons name="people-outline" size={16} color="#166534" />
+                  <Text style={styles.inlineActionBtnText}>{t('Manage Staff')}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -1201,7 +1206,7 @@ export default function FarmViewScreen() {
                   </View>
                   <TouchableOpacity
                     style={[styles.dangerBtn, farm.is_active ? styles.dangerBtnWarning : styles.dangerBtnSuccess]}
-                    onPress={handleToggleStatus}
+                    onPress={() => setStatusConfirmVisible(true)}
                     disabled={updatingFarm}
                     activeOpacity={0.7}
                   >
@@ -1473,7 +1478,7 @@ export default function FarmViewScreen() {
               </View>
             ) : null}
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 380 }}>
+            <View>
               <ModernInput
                 label={t('Full Name')}
                 required
@@ -1485,48 +1490,83 @@ export default function FarmViewScreen() {
               <View style={{ marginBottom: 14 }}>
                 <Text style={styles.formLabel}>{t('Staff Role')} *</Text>
                 <QuickChipGroup
+                  scrollable
+                  size="sm"
                   options={STAFF_ROLE_CHIP_OPTIONS.map((opt) => ({
                     ...opt,
                     label: t(opt.value) || opt.label,
                   }))}
                   selectedValue={newStaffRole}
-                  onSelect={(val) => setNewStaffRole(val as any)}
+                  onSelect={(val) => {
+                    const roleVal = val as 'Worker' | 'Manager' | 'Supervisor' | 'Consultant';
+                    setNewStaffRole(roleVal);
+                    if (roleVal !== 'Worker') {
+                      setNewStaffFamilyHeadId(null);
+                    }
+                  }}
                 />
               </View>
 
-              <ModernInput
-                label={t('Phone Number')}
-                placeholder={t('Phone Number')}
-                keyboardType="phone-pad"
-                value={newStaffPhone}
-                onChangeText={setNewStaffPhone}
-              />
+              {newStaffRole === 'Worker' ? (
+                <SearchableSelect
+                  label={t('Family Head (Optional)')}
+                  allowClear
+                  clearLabel={t('None (Independent Worker)')}
+                  placeholder={t('None (Independent Worker)')}
+                  searchPlaceholder={t('Search workers...')}
+                  items={allStaff
+                    .filter((s) =>
+                      Array.isArray(s.roles) &&
+                      s.roles.some((r: any) => (typeof r === 'object' ? r.value || r.name : String(r)).toLowerCase() === 'worker') &&
+                      !(s as any).family_head_id && !s.family_head?.id
+                    )
+                    .map((w) => ({
+                      value: w.id,
+                      label: w.name,
+                      sublabel: w.phone || undefined,
+                      icon: 'person-outline',
+                    }))}
+                  value={newStaffFamilyHeadId}
+                  onSelect={setNewStaffFamilyHeadId}
+                  emptyMessage={t('No workers found')}
+                />
+              ) : (
+                <>
+                  <ModernInput
+                    label={t('Phone Number')}
+                    placeholder={t('Phone Number')}
+                    keyboardType="phone-pad"
+                    value={newStaffPhone}
+                    onChangeText={setNewStaffPhone}
+                  />
 
-              <ModernInput
-                label={t('Username')}
-                placeholder={t('Username')}
-                autoCapitalize="none"
-                value={newStaffUsername}
-                onChangeText={setNewStaffUsername}
-              />
+                  <ModernInput
+                    label={t('Username')}
+                    placeholder={t('Username')}
+                    autoCapitalize="none"
+                    value={newStaffUsername}
+                    onChangeText={setNewStaffUsername}
+                  />
 
-              <ModernInput
-                label={`${t('Email')}${newStaffRole === 'Manager' ? ' *' : ''}`}
-                placeholder={t('Email')}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                value={newStaffEmail}
-                onChangeText={setNewStaffEmail}
-              />
+                  <ModernInput
+                    label={`${t('Email')}${newStaffRole === 'Manager' ? ' *' : ''}`}
+                    placeholder={t('Email')}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    value={newStaffEmail}
+                    onChangeText={setNewStaffEmail}
+                  />
 
-              <ModernInput
-                label={t('Password')}
-                placeholder={t('Password')}
-                secureTextEntry
-                value={newStaffPassword}
-                onChangeText={setNewStaffPassword}
-              />
-            </ScrollView>
+                  <ModernInput
+                    label={t('Password')}
+                    placeholder={t('Password')}
+                    secureTextEntry
+                    value={newStaffPassword}
+                    onChangeText={setNewStaffPassword}
+                  />
+                </>
+              )}
+            </View>
 
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -1564,6 +1604,26 @@ export default function FarmViewScreen() {
         loading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteConfirmVisible(false)}
+      />
+
+      <ConfirmModal
+        visible={statusConfirmVisible}
+        title={farm?.is_active ? t('Deactivate Farm') : t('Activate Farm')}
+        message={
+          farm?.is_active
+            ? t('Are you sure you want to deactivate :name? This will make the farm inactive, but keep all old records.', {
+                name: farm?.name || '',
+              })
+            : t('Are you sure you want to activate :name? This will make the farm active again.', {
+                name: farm?.name || '',
+              })
+        }
+        confirmText={farm?.is_active ? t('Deactivate') : t('Activate')}
+        cancelText={t('Cancel')}
+        destructive={Boolean(farm?.is_active)}
+        loading={updatingFarm}
+        onConfirm={handleToggleStatus}
+        onCancel={() => setStatusConfirmVisible(false)}
       />
     </SafeAreaView>
   );

@@ -32,13 +32,12 @@ import { ModalSheet, ModernInput, SearchableSelect, ModernDatePicker, ConfirmMod
 import { useTranslation } from '../src/i18n/I18nContext';
 import { useToast } from '../src/context/ToastContext';
 
-const PAYMENT_METHOD_OPTIONS: ChipOption<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>[] = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'GPay', value: 'google_pay' },
-  { label: 'PhonePe', value: 'phonepe' },
-  { label: 'UPI', value: 'other_upi' },
-  { label: 'Bank', value: 'bank_transfer' },
-];
+import { PWA_PAYMENT_METHOD_OPTIONS } from '../src/constants/expenseOptions';
+
+const PAYMENT_METHOD_OPTIONS: ChipOption<string>[] = PWA_PAYMENT_METHOD_OPTIONS.map((m) => ({
+  label: m.fallback,
+  value: m.value,
+}));
 
 export default function StaffViewScreen() {
   const { id } = useLocalSearchParams();
@@ -78,7 +77,7 @@ export default function StaffViewScreen() {
   // Add Payment Modal State
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [amount, setAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>('cash');
+  const [payMethod, setPayMethod] = useState<string>('cash');
   const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
   const [payNotes, setPayNotes] = useState('');
   const [payGivenBy, setPayGivenBy] = useState<number | null>(null);

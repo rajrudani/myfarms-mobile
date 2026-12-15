@@ -19,15 +19,15 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { expensesApi } from '../src/api/expenses';
 import { farmActivitiesApi } from '../src/api/farmActivities';
-import { FarmExpense, FarmActivity } from '../src/types';
+import { cropCyclesApi } from '../src/api/cropCycles';
+import { FarmExpense, FarmActivity, CropCycle } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { colors, radius, spacing, shadows } from '../src/theme/tokens';
 import { useResponsive } from '../src/utils/responsive';
 import { formatCurrency } from '../src/utils/formatters';
-import { ModalSheet, ModernInput, ModernDatePicker } from '../src/components/ui';
+import { ModalSheet } from '../src/components/ui';
+import { ExpenseFormModal, ExpenseFormSubmitPayload } from '../src/components/ExpenseFormModal';
 import { useTranslation } from '../src/i18n/I18nContext';
-
-const PAYMENT_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Other'];
 const PAYMENT_STATUSES = [
   { key: 'PAID', labelKey: 'Paid', bg: '#ecfdf5', text: '#059669', border: '#a7f3d0' },
   { key: 'UNPAID', labelKey: 'Pending', bg: '#fffbeb', text: '#d97706', border: '#fde68a' },
@@ -44,15 +44,10 @@ export default function ExpenseViewScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [cropCycles, setCropCycles] = useState<CropCycle[]>([]);
+
   // Edit Modal State
   const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editCategory, setEditCategory] = useState('');
-  const [editAmount, setEditAmount] = useState('');
-  const [editPaymentMethod, setEditPaymentMethod] = useState('Cash');
-  const [editPaymentStatus, setEditPaymentStatus] = useState('PAID');
-  const [editDate, setEditDate] = useState('');
-  const [editNotes, setEditNotes] = useState('');
-  const [saving, setSaving] = useState(false);
 
   // Link Activity Modal State
   const [linkModalVisible, setLinkModalVisible] = useState(false);
@@ -64,14 +59,12 @@ export default function ExpenseViewScreen() {
   const fetchExpense = useCallback(async () => {
     if (!expenseIdentifier) return;
     try {
-      const data = await expensesApi.getById(expenseIdentifier);
+      const [data, cyclesData] = await Promise.all([
+        expensesApi.getById(expenseIdentifier),
+        cropCyclesApi.getAll().catch(() => [] as CropCycle[]),
+      ]);
       setExpense(data);
-      setEditCategory(data.expense_category || '');
-      setEditAmount(data.amount ? data.amount.toString() : '');
-      setEditPaymentMethod(data.payment_method || 'Cash');
-      setEditPaymentStatus(data.payment_status || 'PAID');
-      setEditDate(data.date ? data.date.split('T')[0] : '');
-      setEditNotes(data.notes || '');
+      setCropCycles(cyclesData);
     } catch (error) {
       console.error('Error fetching expense:', error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to load expense details.')));
@@ -90,23 +83,19 @@ export default function ExpenseViewScreen() {
     fetchExpense();
   };
 
-  const handleSaveEdit = async () => {
+  const handleSaveEdit = async (payload: ExpenseFormSubmitPayload) => {
     if (!expense) return;
-    if (!editAmount || isNaN(parseFloat(editAmount))) {
-      Alert.alert(t('Validation Error'), t('Please enter a valid expense amount.'));
-      return;
-    }
-
     const identifier = expense.ulid || expense.id!;
     try {
-      setSaving(true);
       const updated = await expensesApi.update(identifier, {
-        expense_category: editCategory,
-        amount: parseFloat(editAmount),
-        payment_method: editPaymentMethod,
-        payment_status: editPaymentStatus,
-        date: editDate,
-        notes: editNotes,
+        farm_id: Number(payload.farm_id),
+        crop_cycle_id: payload.crop_cycle_id ? Number(payload.crop_cycle_id) : null,
+        expense_category: payload.expense_category,
+        amount: payload.amount,
+        payment_method: payload.payment_method,
+        payment_status: payload.payment_status,
+        date: payload.date,
+        notes: payload.notes,
       });
       setExpense(updated);
       setEditModalVisible(false);
@@ -114,8 +103,7 @@ export default function ExpenseViewScreen() {
     } catch (error) {
       console.error('Error updating expense:', error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to update expense.')));
-    } finally {
-      setSaving(false);
+      throw error;
     }
   };
 
@@ -458,116 +446,16 @@ export default function ExpenseViewScreen() {
       </View>
 
       {/* Edit Expense Modal */}
-      <ModalSheet
+      <ExpenseFormModal
         visible={editModalVisible}
         onClose={() => setEditModalVisible(false)}
-        title={t('Edit Expense')}
-        maxHeight="85%"
-      >
-        <ScrollView showsVerticalScrollIndicator={false}>
-          <ModernInput
-            label={t('Category')}
-            value={editCategory}
-            onChangeText={setEditCategory}
-            placeholder={t('e.g. Fertilizer, Seed, Labor')}
-            placeholderTextColor="#94a3b8"
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <ModernInput
-            label={t('Amount')}
-            value={editAmount}
-            onChangeText={setEditAmount}
-            keyboardType="decimal-pad"
-            placeholder="0.00"
-            placeholderTextColor="#94a3b8"
-            prefix={<Text style={{ color: '#059669', fontWeight: '700', marginRight: 4 }}>₹</Text>}
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <ModernDatePicker
-            label={t('Date')}
-            value={editDate}
-            onChange={setEditDate}
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <Text style={styles.inputLabel}>{t('Payment Method')}</Text>
-          <View style={styles.chipsRow}>
-            {PAYMENT_METHODS.map((method) => {
-              const isSelected = editPaymentMethod === method;
-              return (
-                <TouchableOpacity
-                  key={method}
-                  style={[styles.chip, isSelected && styles.chipActive]}
-                  onPress={() => setEditPaymentMethod(method)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.chipText, isSelected && styles.chipTextActive]}>
-                    {t(method)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Text style={styles.inputLabel}>{t('Payment Status')}</Text>
-          <View style={styles.chipsRow}>
-            {PAYMENT_STATUSES.map((st) => {
-              const isSelected = editPaymentStatus === st.key;
-              return (
-                <TouchableOpacity
-                  key={st.key}
-                  style={[
-                    styles.chip,
-                    isSelected && { backgroundColor: st.bg, borderColor: st.border },
-                  ]}
-                  onPress={() => setEditPaymentStatus(st.key)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.chipText, isSelected && { color: st.text, fontWeight: '800' }]}>
-                    {t(st.labelKey)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <ModernInput
-            label={t('Notes')}
-            value={editNotes}
-            onChangeText={setEditNotes}
-            placeholder={t('Invoice details, vendor name, remarks...')}
-            placeholderTextColor="#94a3b8"
-            multiline
-            numberOfLines={3}
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <View style={styles.modalActions}>
-            <TouchableOpacity
-              style={styles.modalCancelBtn}
-              onPress={() => setEditModalVisible(false)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.modalCancelText}>{t('Cancel')}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.modalSaveBtn}
-              onPress={handleSaveEdit}
-              disabled={saving}
-              activeOpacity={0.7}
-            >
-              {saving ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Text style={styles.modalSaveText}>{t('Save Changes')}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </ModalSheet>
+        onSubmit={handleSaveEdit}
+        cropCycles={cropCycles}
+        lockedFarmId={expense.farm_id}
+        initialExpense={expense}
+        title={t('Edit Farm Expense')}
+        submitLabel={t('Save Changes')}
+      />
 
       {/* Link Activity Modal */}
       <ModalSheet

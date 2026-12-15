@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { agroShopsApi } from '../src/api/agroShops';
 import { AgroShop, AgroShopPurchase, AgroShopPayment, AgroInputProduct } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
@@ -31,6 +31,7 @@ import { useToast } from '../src/context/ToastContext';
 import { useTranslation } from '../src/i18n/I18nContext';
 import { useResponsive } from '../src/utils/responsive';
 import { formatCurrency } from '../src/utils/formatters';
+import { PWA_QUANTITY_UNIT_OPTIONS, PWA_PAYMENT_METHOD_OPTIONS } from '../src/constants/expenseOptions';
 
 type ActiveTab = 'purchases' | 'payments' | 'info';
 
@@ -46,12 +47,10 @@ const COMMON_UNITS = [
   { label: 'PKT', value: 'PKT' },
 ];
 
-const PAYMENT_METHODS = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'Google Pay', value: 'google_pay' },
-  { label: 'PhonePe', value: 'phonepe' },
-  { label: 'Bank Transfer', value: 'bank_transfer' },
-];
+const PAYMENT_METHODS = PWA_PAYMENT_METHOD_OPTIONS.map((m) => ({
+  label: m.fallback,
+  value: m.value,
+}));
 
 export default function AgroShopScreen() {
   const { t } = useTranslation();
@@ -84,7 +83,8 @@ export default function AgroShopScreen() {
   const [shopStatusFilter, setShopStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [shopFilterModalVisible, setShopFilterModalVisible] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('purchases');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('info');
+  const [loadingShops, setLoadingShops] = useState(true);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -116,7 +116,7 @@ export default function AgroShopScreen() {
     quantity: string;
     unit: string;
     unit_price: string;
-  }[]>([{ agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' }]);
+  }[]>([{ agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' }]);
   const [purchaseBillPhotoPath, setPurchaseBillPhotoPath] = useState<string | null>(null);
   const [purchaseBillPhotoUrl, setPurchaseBillPhotoUrl] = useState<string | null>(null);
   const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
@@ -130,6 +130,7 @@ export default function AgroShopScreen() {
 
   // Initial load
   const loadShops = async () => {
+    setLoadingShops(true);
     try {
       const data = await agroShopsApi.getShops();
       setShops(data);
@@ -149,6 +150,8 @@ export default function AgroShopScreen() {
     } catch (error) {
       console.error('Error fetching shops:', error);
       Alert.alert('Error', extractErrorMessage(error, 'Failed to fetch shops.'));
+    } finally {
+      setLoadingShops(false);
     }
   };
 
@@ -184,6 +187,14 @@ export default function AgroShopScreen() {
   useEffect(() => {
     fetchLedgerData(true);
   }, [selectedShopId, fetchLedgerData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (selectedShopId) {
+        fetchLedgerData(false);
+      }
+    }, [selectedShopId, fetchLedgerData])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -272,7 +283,7 @@ export default function AgroShopScreen() {
   const handleAddPurchaseItemLine = () => {
     setPurchaseItems([
       ...purchaseItems,
-      { agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' },
+      { agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' },
     ]);
   };
 
@@ -289,7 +300,7 @@ export default function AgroShopScreen() {
     setPurchaseNotes('');
     setPurchaseBillPhotoPath(null);
     setPurchaseBillPhotoUrl(null);
-    setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' }]);
+    setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' }]);
     setPurchaseModalVisible(true);
   };
 
@@ -321,7 +332,7 @@ export default function AgroShopScreen() {
         }))
       );
     } else {
-      setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' }]);
+      setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' }]);
     }
     setPurchaseModalVisible(true);
   };
@@ -379,7 +390,7 @@ export default function AgroShopScreen() {
       setPurchaseNotes('');
       setPurchaseBillPhotoPath(null);
       setPurchaseBillPhotoUrl(null);
-      setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' }]);
+      setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' }]);
       fetchLedgerData(false);
       loadShops();
     } catch (error) {
@@ -551,37 +562,31 @@ export default function AgroShopScreen() {
     const renderSummaryMetrics = () => {
       if (!permissions.canViewFinancials(user)) return null;
       return (
-        <View style={styles.tabSummaryGrid}>
-          <View style={styles.summaryTile}>
-            <MetricTile
-              label={t('PURCHASES')}
-              value={summary.total_purchase}
-              formatAs="currency"
-              iconName="cart-outline"
-              iconColor={colors.slate700}
-              iconBg={colors.slate100}
-            />
-          </View>
-          <View style={styles.summaryTile}>
-            <MetricTile
-              label={t('PAID')}
-              value={summary.total_paid}
-              formatAs="currency"
-              iconName="check-circle-outline"
-              iconColor={colors.successText}
-              iconBg={colors.successSurface}
-            />
-          </View>
-          <View style={styles.summaryTile}>
-            <MetricTile
-              label={t('BALANCE DUE')}
-              value={summary.balance}
-              formatAs="currency"
-              iconName="alert-circle-outline"
-              iconColor={summary.balance > 0 ? colors.dangerText : colors.slate600}
-              iconBg={summary.balance > 0 ? colors.dangerSurface : colors.slate100}
-            />
-          </View>
+        <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
+          <MetricTile
+            label={t('PURCHASES')}
+            value={summary.total_purchase}
+            formatAs="currency"
+            iconName="cart-outline"
+            iconColor={colors.slate700}
+            iconBg={colors.slate100}
+          />
+          <MetricTile
+            label={t('PAID')}
+            value={summary.total_paid}
+            formatAs="currency"
+            iconName="check-circle-outline"
+            iconColor={colors.successText}
+            iconBg={colors.successSurface}
+          />
+          <MetricTile
+            label={t('BALANCE DUE')}
+            value={summary.balance}
+            formatAs="currency"
+            iconName="alert-circle-outline"
+            iconColor={summary.balance > 0 ? colors.dangerText : colors.slate600}
+            iconBg={summary.balance > 0 ? colors.dangerSurface : colors.slate100}
+          />
         </View>
       );
     };
@@ -643,7 +648,21 @@ export default function AgroShopScreen() {
                 : 'neutral';
 
             return (
-              <BentoCard variant="elevated" style={styles.purchaseCard}>
+              <BentoCard
+                variant="elevated"
+                style={styles.purchaseCard}
+                onPress={() =>
+                  router.push({
+                    pathname: '/agro-purchase-view',
+                    params: {
+                      shop_id: selectedShopId?.toString() || '',
+                      purchase_ulid: item.ulid || '',
+                      purchase_id: item.id?.toString() || '',
+                      shop_name: selectedShop?.name || '',
+                    },
+                  })
+                }
+              >
                 {/* Header */}
                 <View style={styles.cardHeader}>
                   <View style={styles.dateRow}>
@@ -735,25 +754,7 @@ export default function AgroShopScreen() {
                   )}
 
                   <View style={styles.actionGroup}>
-                    {permissions.canManageCommercials(user) && (
-                      <TouchableOpacity
-                        style={styles.editCardBtn}
-                        onPress={() => handleOpenEditPurchase(item)}
-                      >
-                        <Ionicons name="create-outline" size={14} color={colors.primary} />
-                        <Text style={styles.editCardBtnText}>{t('Edit')}</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {permissions.canAccessDangerZone(user) && (
-                      <TouchableOpacity
-                        style={styles.deleteCardBtn}
-                        onPress={() => handleDeletePurchase(item)}
-                      >
-                        <Ionicons name="trash-outline" size={14} color={colors.danger} />
-                        <Text style={styles.deleteCardBtnText}>{t('Delete')}</Text>
-                      </TouchableOpacity>
-                    )}
+                    <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
                   </View>
                 </View>
               </BentoCard>
@@ -779,7 +780,6 @@ export default function AgroShopScreen() {
           }
           ListHeaderComponent={
             <View style={styles.listHeaderWrapper}>
-              {renderSummaryMetrics()}
               <SearchFilterBar
                 query={searchQuery}
                 onChangeQuery={setSearchQuery}
@@ -812,10 +812,26 @@ export default function AgroShopScreen() {
               day: 'numeric',
               year: 'numeric',
             });
-            const methodLabel = item.payment_method.replace('_', ' ').toUpperCase();
+            const methodLabel =
+              PWA_PAYMENT_METHOD_OPTIONS.find((m) => m.value === item.payment_method)?.fallback ||
+              item.payment_method.replace('_', ' ').toUpperCase();
 
             return (
-              <BentoCard variant="elevated" style={styles.paymentCard}>
+              <BentoCard
+                variant="elevated"
+                style={styles.paymentCard}
+                onPress={() =>
+                  router.push({
+                    pathname: '/agro-payment-view',
+                    params: {
+                      shop_id: selectedShopId?.toString() || '',
+                      payment_ulid: item.ulid || '',
+                      payment_id: item.id?.toString() || '',
+                      shop_name: selectedShop?.name || '',
+                    },
+                  })
+                }
+              >
                 <View style={styles.paymentHeader}>
                   <View style={{ flex: 1 }}>
                     <View style={styles.dateRow}>
@@ -843,25 +859,7 @@ export default function AgroShopScreen() {
                 <View style={styles.paymentFooter}>
                   <View />
                   <View style={styles.actionGroup}>
-                    {permissions.canManageCommercials(user) && (
-                      <TouchableOpacity
-                        style={styles.editCardBtn}
-                        onPress={() => handleOpenEditPayment(item)}
-                      >
-                        <Ionicons name="create-outline" size={14} color={colors.primary} />
-                        <Text style={styles.editCardBtnText}>{t('Edit')}</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {permissions.canAccessDangerZone(user) && (
-                      <TouchableOpacity
-                        style={styles.deleteCardBtn}
-                        onPress={() => handleDeletePayment(item)}
-                      >
-                        <Ionicons name="trash-outline" size={14} color={colors.danger} />
-                        <Text style={styles.deleteCardBtnText}>{t('Delete')}</Text>
-                      </TouchableOpacity>
-                    )}
+                    <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
                   </View>
                 </View>
               </BentoCard>
@@ -990,7 +988,7 @@ export default function AgroShopScreen() {
             </View>
 
             {/* Shop List */}
-            {loading && shops.length === 0 ? (
+            {loadingShops && shops.length === 0 ? (
               <View style={styles.centered}>
                 <ActivityIndicator size="large" color={colors.primary} />
                 <Text style={styles.loadingText}>{t('Loading agro shops...')}</Text>
@@ -1163,9 +1161,9 @@ export default function AgroShopScreen() {
               <View style={styles.tabRow}>
                 {(
                   [
+                    { key: 'info', label: t('Summary'), icon: 'grid-outline', count: undefined as number | undefined },
                     { key: 'purchases', label: t('Purchases'), icon: 'cart-outline', count: purchases.length as number | undefined },
                     ...(permissions.canViewFinancials(user) ? [{ key: 'payments', label: t('Payments'), icon: 'card-outline', count: payments.length as number | undefined }] : []),
-                    { key: 'info', label: t('Shop Info'), icon: 'information-circle-outline', count: undefined as number | undefined },
                   ]
                 ).map((tab) => {
                   const active = activeTab === tab.key;
@@ -1301,7 +1299,7 @@ export default function AgroShopScreen() {
                     setPurchaseNotes('');
                     setPurchaseBillPhotoPath(null);
                     setPurchaseBillPhotoUrl(null);
-                    setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'BAG', unit_price: '' }]);
+                    setPurchaseItems([{ agro_input_product_id: '', quantity: '', unit: 'kg', unit_price: '' }]);
                     setPurchaseModalVisible(true);
                   }}
                 >
@@ -1431,16 +1429,6 @@ export default function AgroShopScreen() {
                 numberOfLines={2}
                 value={address}
                 onChangeText={setAddress}
-                containerStyle={{ marginTop: spacing.sm }}
-              />
-
-              <ModernInput
-                label={t('Notes')}
-                placeholder={t('GSTIN, bank details, credit terms...')}
-                multiline
-                numberOfLines={2}
-                value={shopNotes}
-                onChangeText={setShopNotes}
                 containerStyle={{ marginTop: spacing.sm }}
               />
 
@@ -1601,15 +1589,18 @@ export default function AgroShopScreen() {
                         </View>
 
                         <View style={{ flex: 1.1, marginRight: spacing.xs }}>
-                          <Text style={styles.lineSubLabel}>Unit *</Text>
-                          <TextInput
-                            style={styles.lineInput}
-                            placeholder="BAG"
-                            placeholderTextColor={colors.slate400}
-                            value={pItem.unit}
-                            onChangeText={(text) => {
+                          <SearchableSelect
+                            label={t('Unit')}
+                            required
+                            placeholder={t('Select')}
+                            items={PWA_QUANTITY_UNIT_OPTIONS.map((u) => ({
+                              value: u.value,
+                              label: u.label,
+                            }))}
+                            value={pItem.unit || null}
+                            onSelect={(val) => {
                               const newItems = [...purchaseItems];
-                              newItems[idx].unit = text;
+                              newItems[idx].unit = (val as string) || 'kg';
                               setPurchaseItems(newItems);
                             }}
                           />

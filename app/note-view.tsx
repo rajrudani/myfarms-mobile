@@ -405,14 +405,6 @@ export default function NoteViewScreen() {
               {isReminder ? t('Delete Reminder') : t('Delete Note')}
             </Text>
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.backLinkWrap}
-            onPress={() => router.back()}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.backLinkText}>{t('Back to Reminders & Notes')}</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
 

@@ -31,13 +31,12 @@ import {
   ModernInput,
 } from '../src/components/ui';
 
-const PAYMENT_METHOD_OPTIONS: ChipOption<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>[] = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'Google Pay', value: 'google_pay' },
-  { label: 'PhonePe', value: 'phonepe' },
-  { label: 'Other UPI', value: 'other_upi' },
-  { label: 'Bank Transfer', value: 'bank_transfer' },
-];
+import { PWA_PAYMENT_METHOD_OPTIONS } from '../src/constants/expenseOptions';
+
+const PAYMENT_METHOD_OPTIONS: ChipOption<string>[] = PWA_PAYMENT_METHOD_OPTIONS.map((m) => ({
+  label: m.fallback,
+  value: m.value,
+}));
 
 export default function StaffPaymentViewScreen() {
   const { t } = useTranslation();
@@ -51,7 +50,7 @@ export default function StaffPaymentViewScreen() {
   // Edit Payment Modal State
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [amount, setAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer'>('cash');
+  const [payMethod, setPayMethod] = useState<string>('cash');
   const [payDate, setPayDate] = useState('');
   const [payNotes, setPayNotes] = useState('');
   const [payGivenBy, setPayGivenBy] = useState<number | null>(null);

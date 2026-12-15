@@ -350,7 +350,7 @@ export default function FarmsScreen() {
         <View style={styles.pill}>
           <Ionicons name="sparkles-outline" size={14} color="#15803d" style={styles.pillIcon} />
           <Text style={styles.pillValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-            {item.active_cycles_count ?? 0} {t('Active Crops')}
+            {item.active_cycles_count ?? 0} {t('crops')}
           </Text>
         </View>
       </View>

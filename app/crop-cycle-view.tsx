@@ -249,6 +249,7 @@ export default function CropCycleViewScreen() {
   const [editSeasonName, setEditSeasonName] = useState('');
   const [editStartedOn, setEditStartedOn] = useState('');
   const [editExpectedHarvestOn, setEditExpectedHarvestOn] = useState('');
+  const [editCycleNotes, setEditCycleNotes] = useState('');
   const [updatingCycle, setUpdatingCycle] = useState(false);
 
   // Harvest form state
@@ -320,6 +321,7 @@ export default function CropCycleViewScreen() {
       setEditSeasonName(cycleData.season_name || '');
       setEditStartedOn(cycleData.started_on ? cycleData.started_on.split('T')[0] : '');
       setEditExpectedHarvestOn(cycleData.expected_harvest_on ? cycleData.expected_harvest_on.split('T')[0] : '');
+      setEditCycleNotes(cycleData.notes || '');
       setHarvestIsHarvested(cycleData.status?.toUpperCase() === 'HARVESTED');
       setCreateNextCycle(false);
       setHarvestDate(cycleData.actual_harvest_on ? cycleData.actual_harvest_on.split('T')[0] : new Date().toISOString().split('T')[0]);
@@ -586,6 +588,7 @@ export default function CropCycleViewScreen() {
         season_name: editSeasonName,
         started_on: editStartedOn || cycle.started_on,
         expected_harvest_on: editExpectedHarvestOn || cycle.expected_harvest_on,
+        notes: editCycleNotes,
       };
 
       const updated = await cropCyclesApi.update(cycleIdentifier, payload);
@@ -1295,22 +1298,37 @@ export default function CropCycleViewScreen() {
         title={t('Edit Crop Cycle')}
         maxHeight="88%"
       >
-        <ScrollView showsVerticalScrollIndicator={false}>
           <ModernInput
-            label={t('Crop Type / Variety')}
+            label={t('Associate Farm')}
+            value={cycle?.farm?.name || '-'}
+            editable={false}
+            containerStyle={{ marginBottom: spacing.sm, opacity: 0.75 }}
+          />
+
+          <ModernInput
+            label={t('Crop')}
+            value={(cycle as any)?.crop?.name || cycle?.crop_name || '-'}
+            editable={false}
+            containerStyle={{ marginBottom: spacing.sm, opacity: 0.75 }}
+          />
+
+          <ModernInput
+            label={t('Variety / Crop Type (Optional)')}
             value={editCropType}
             onChangeText={setEditCropType}
-            placeholder={t('e.g. Cotton, Wheat')}
+            placeholder="e.g. Bhagwa, Kesar, Alphonso"
             placeholderTextColor={colors.slate400}
-            containerStyle={{ marginBottom: spacing.md }}
+            containerStyle={{ marginBottom: spacing.sm }}
           />
 
           <ModernInput
             label={t('Allocated Area')}
+            required
             value={editAllocatedArea}
             onChangeText={setEditAllocatedArea}
             keyboardType="decimal-pad"
-            placeholder={t('e.g. 5.5')}
+            suffix={editAllocatedAreaUnit}
+            placeholder="e.g. 5.0"
             placeholderTextColor={colors.slate400}
             containerStyle={{ marginBottom: spacing.sm }}
           />
@@ -1327,23 +1345,33 @@ export default function CropCycleViewScreen() {
             label={t('Season Name')}
             value={editSeasonName}
             onChangeText={setEditSeasonName}
-            placeholder={t('e.g. Kharif 2026')}
+            placeholder="e.g. Kharif 2026, Summer"
             placeholderTextColor={colors.slate400}
-            containerStyle={{ marginTop: spacing.md, marginBottom: spacing.md }}
+            containerStyle={{ marginTop: spacing.sm, marginBottom: spacing.sm }}
           />
 
           <ModernDatePicker
-            label={t('Started Date')}
+            label={t('Started On Date')}
             value={editStartedOn}
             onChange={setEditStartedOn}
-            containerStyle={{ marginBottom: spacing.md }}
+            containerStyle={{ marginBottom: spacing.sm }}
           />
 
           <ModernDatePicker
             label={t('Expected Harvest Date')}
             value={editExpectedHarvestOn}
             onChange={setEditExpectedHarvestOn}
-            containerStyle={{ marginBottom: spacing.md }}
+            containerStyle={{ marginBottom: spacing.sm }}
+          />
+
+          <ModernInput
+            label={t('Notes')}
+            placeholder="Any special remarks or sowing details..."
+            value={editCycleNotes}
+            onChangeText={setEditCycleNotes}
+            multiline
+            numberOfLines={3}
+            containerStyle={{ marginBottom: spacing.sm }}
           />
 
           <View style={styles.modalActions}>
@@ -1369,7 +1397,6 @@ export default function CropCycleViewScreen() {
               )}
             </TouchableOpacity>
           </View>
-        </ScrollView>
       </ModalSheet>
 
       {/* MODAL 2: Harvest Crop */}

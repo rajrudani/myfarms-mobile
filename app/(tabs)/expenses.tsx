@@ -17,6 +17,7 @@ import {
   Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { expensesApi } from '../../src/api/expenses';
 import { farmsApi } from '../../src/api/farms';
@@ -40,8 +41,10 @@ import {
   EmptyState,
   ConfirmModal,
 } from '../../src/components/ui';
+import { ExpenseFormModal, ExpenseFormSubmitPayload } from '../../src/components/ExpenseFormModal';
+import { PWA_EXPENSE_CATEGORIES, PWA_PAYMENT_METHOD_OPTIONS } from '../../src/constants/expenseOptions';
 
-const CATEGORIES = ['Labor', 'Seed', 'Fertilizer', 'Pesticide', 'Equipment', 'Fuel', 'Other'];
+const CATEGORIES = PWA_EXPENSE_CATEGORIES;
 
 const CATEGORY_CHIP_OPTIONS: ChipOption<string>[] = [
   { label: 'All', value: 'all' },
@@ -54,15 +57,8 @@ const STATUS_CHIP_OPTIONS: ChipOption<'PAID' | 'UNPAID' | 'all'>[] = [
   { label: 'Unpaid', value: 'UNPAID' },
 ];
 
-const PAYMENT_METHODS: ChipOption<string>[] = [
-  { label: 'Cash', value: 'Cash' },
-  { label: 'UPI', value: 'UPI' },
-  { label: 'Bank Transfer', value: 'Bank Transfer' },
-  { label: 'Cheque', value: 'Cheque' },
-  { label: 'Other', value: 'Other' },
-];
-
 export default function ExpensesScreen() {
+  const router = useRouter();
   const { isAuthenticated, user } = useAuth();
   const { t } = useTranslation();
   const { showToast } = useToast();
@@ -71,6 +67,7 @@ export default function ExpensesScreen() {
   const [cycles, setCycles] = useState<CropCycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<FarmExpense | null>(null);
 
   // Confirm delete modal state
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
@@ -259,36 +256,33 @@ export default function ExpensesScreen() {
     }
   };
 
+  const handleExpenseFormSubmit = async (payload: ExpenseFormSubmitPayload) => {
+    if (editingExpense) {
+      const identifier = editingExpense.ulid || editingExpense.id!;
+      await expensesApi.update(identifier, payload);
+      showToast(t('Expense updated successfully!'), { type: 'success' });
+    } else {
+      await expensesApi.create(payload as FarmExpense);
+      showToast(t('Expense recorded successfully!'), { type: 'success' });
+    }
+    setEditingExpense(null);
+    setCreateModalVisible(false);
+    fetchData();
+  };
+
   const handleOpenView = (expense: FarmExpense) => {
-    const expensePaid = isPaid(expense.payment_status);
-    setSelectedExpense(expense);
-    setEditFarmId(expense.farm_id?.toString() || '');
-    setEditCropCycleId(expense.crop_cycle_id?.toString() || '');
-    setEditDate(expense.date ? expense.date.split('T')[0] : '');
-    setEditExpenseCategory(expense.expense_category || 'Labor');
-    setEditAmount(expense.amount?.toString() || '');
-    setEditPaymentMethod(expense.payment_method || 'Cash');
-    setEditPaymentStatus(normalizeStatus(expense.payment_status));
-    setEditIsPaid(expensePaid);
-    setEditNotes(expense.notes || '');
-    setIsEditing(false);
-    setDetailModalVisible(true);
+    router.push({
+      pathname: '/expense-view',
+      params: {
+        expense_ulid: expense.ulid || '',
+        expense_id: expense.id?.toString() || '',
+      },
+    });
   };
 
   const handleOpenManage = (expense: FarmExpense) => {
-    const expensePaid = isPaid(expense.payment_status);
-    setSelectedExpense(expense);
-    setEditFarmId(expense.farm_id?.toString() || '');
-    setEditCropCycleId(expense.crop_cycle_id?.toString() || '');
-    setEditDate(expense.date ? expense.date.split('T')[0] : '');
-    setEditExpenseCategory(expense.expense_category || 'Labor');
-    setEditAmount(expense.amount?.toString() || '');
-    setEditPaymentMethod(expense.payment_method || 'Cash');
-    setEditPaymentStatus(normalizeStatus(expense.payment_status));
-    setEditIsPaid(expensePaid);
-    setEditNotes(expense.notes || '');
-    setIsEditing(true);
-    setDetailModalVisible(true);
+    setEditingExpense(expense);
+    setCreateModalVisible(true);
   };
 
   const getFilteredExpenses = () => {
@@ -586,384 +580,29 @@ export default function ExpensesScreen() {
       {permissions.canManageCommercials(user) && (
         <TouchableOpacity
           style={styles.floatingActionBtn}
-          onPress={() => setCreateModalVisible(true)}
+          onPress={() => {
+            setEditingExpense(null);
+            setCreateModalVisible(true);
+          }}
           activeOpacity={0.8}
         >
           <Ionicons name="add" size={28} color={colors.white} />
         </TouchableOpacity>
       )}
 
-      {/* Record Expense Modal */}
-      <Modal
-        animationType="slide"
-        transparent={true}
+      {/* Shared PWA-Aligned Record / Edit Expense Modal */}
+      <ExpenseFormModal
         visible={createModalVisible}
-        onRequestClose={() => setCreateModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalContent}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 24 }}
-            >
-              <View style={styles.modalHeaderRow}>
-                <Text style={styles.modalTitle}>{t('Record Farm Expense')}</Text>
-                <TouchableOpacity onPress={() => setCreateModalVisible(false)}>
-                  <Ionicons name="close" size={22} color={colors.slate600} />
-                </TouchableOpacity>
-              </View>
-
-              {/* Farm Selector */}
-              <SearchableSelect
-                label={t('Associate Farm')}
-                required
-                placeholder={t('Select Farm')}
-                searchPlaceholder={t('Search active farms...')}
-                items={activeFarms.map((f) => ({
-                  value: (f.ulid || f.id!).toString(),
-                  label: f.name,
-                  sublabel: `${f.area} ${f.area_unit}`,
-                  icon: 'business-outline',
-                }))}
-                value={farmId || null}
-                onSelect={(val) => {
-                  setFarmId(val);
-                  setCropCycleId('');
-                }}
-                emptyMessage={t('No active farms found')}
-              />
-
-              {/* Crop Cycle Selector (Optional) */}
-              <SearchableSelect
-                label={t('Crop Cycle (Optional)')}
-                allowClear
-                clearLabel={t('None / General Farm Expense')}
-                placeholder={t('None / General Farm Expense')}
-                searchPlaceholder={t('Search crop cycles...')}
-                items={filteredCycles.map((c) => ({
-                  value: (c.ulid || c.id!).toString(),
-                  label: `${c.crop_name || c.crop_type} (${c.season_name || 'Current'})`,
-                  icon: 'leaf-outline',
-                }))}
-                value={cropCycleId || null}
-                onSelect={(val) => setCropCycleId(val || '')}
-                emptyMessage={farmId ? t('No active crop cycles found for this farm') : t('Select a farm first')}
-              />
-
-              <Text style={[styles.inputLabel, { marginTop: spacing.sm }]}>
-                {t('Expense Category')} <Text style={{ color: colors.danger }}>*</Text>
-              </Text>
-              <QuickChipGroup
-                options={CATEGORIES.map((c) => ({ label: t(c), value: c }))}
-                selectedValue={expenseCategory}
-                onSelect={(val) => setExpenseCategory(val)}
-                scrollable
-                size="sm"
-              />
-
-              <ModernInput
-                label={t('Amount')}
-                required
-                prefix="₹"
-                placeholder="0.00"
-                keyboardType="decimal-pad"
-                value={amount}
-                onChangeText={setAmount}
-                containerStyle={{ marginTop: spacing.md }}
-              />
-
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1, marginRight: 12 }}>
-                  <Text style={styles.switchTitle}>{t('Paid')}</Text>
-                  <Text style={styles.switchSubtitle}>{t('Toggle off if payment is pending or unpaid')}</Text>
-                </View>
-                <Switch
-                  value={expenseIsPaid}
-                  onValueChange={setExpenseIsPaid}
-                  trackColor={{ false: colors.slate300, true: colors.primary }}
-                  thumbColor={Platform.OS === 'android' ? (expenseIsPaid ? colors.primaryDark : colors.slate100) : undefined}
-                />
-              </View>
-
-              {expenseIsPaid && (
-                <>
-                  <Text style={[styles.inputLabel, { marginTop: spacing.md }]}>{t('Payment Method')}</Text>
-                  <QuickChipGroup
-                    options={PAYMENT_METHODS.map((m) => ({ label: t(m.label), value: m.value }))}
-                    selectedValue={paymentMethod}
-                    onSelect={(val) => setPaymentMethod(val)}
-                    size="sm"
-                  />
-                </>
-              )}
-
-              <ModernDatePicker
-                label={t('Date')}
-                value={date}
-                onChange={setDate}
-                containerStyle={{ marginTop: spacing.md }}
-              />
-
-              <ModernInput
-                label={t('Notes (Optional)')}
-                placeholder={t('Receipt details, vendor info...')}
-                value={notes}
-                onChangeText={setNotes}
-                multiline
-                numberOfLines={2}
-                containerStyle={{ marginTop: spacing.md }}
-              />
-
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={[styles.modalBtn, styles.cancelBtn]}
-                  onPress={() => setCreateModalVisible(false)}
-                  disabled={saving}
-                >
-                  <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modalBtn, styles.saveBtn]}
-                  onPress={handleCreateExpense}
-                  disabled={saving}
-                >
-                  {saving ? (
-                    <ActivityIndicator color={colors.white} />
-                  ) : (
-                    <Text style={styles.saveBtnText}>{t('Record Expense')}</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* View & Edit Expense Detail Modal */}
-      <Modal
-        animationType="slide"
-        transparent={true}
-        visible={detailModalVisible}
-        onRequestClose={() => setDetailModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalContent}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 24 }}
-            >
-              <View style={styles.modalHeaderRow}>
-                <Text style={styles.modalTitle}>
-                  {isEditing ? 'Edit Expense Record' : 'Expense Details'}
-                </Text>
-                <TouchableOpacity onPress={() => setDetailModalVisible(false)}>
-                  <Ionicons name="close" size={22} color={colors.slate600} />
-                </TouchableOpacity>
-              </View>
-
-              {isEditing ? (
-                <View>
-                  <SearchableSelect
-                    label="Associate Farm"
-                    placeholder="Select Farm"
-                    searchPlaceholder="Search farms..."
-                    items={farms.map((f) => ({
-                      value: (f.ulid || f.id!).toString(),
-                      label: f.name,
-                      sublabel: `${f.area} ${f.area_unit}`,
-                      icon: 'business-outline',
-                    }))}
-                    value={editFarmId || null}
-                    onSelect={(val) => {
-                      setEditFarmId(val);
-                      setEditCropCycleId('');
-                    }}
-                    emptyMessage="No farms found"
-                  />
-
-                  <SearchableSelect
-                    label="Crop Cycle"
-                    allowClear
-                    clearLabel="None / General Farm Expense"
-                    placeholder="None / General Farm Expense"
-                    searchPlaceholder="Search crop cycles..."
-                    items={editFilteredCycles.map((c) => ({
-                      value: (c.ulid || c.id!).toString(),
-                      label: c.crop_name || c.crop_type || 'Crop Cycle',
-                      icon: 'leaf-outline',
-                    }))}
-                    value={editCropCycleId || null}
-                    onSelect={(val) => setEditCropCycleId(val || '')}
-                    emptyMessage="No crop cycles found"
-                  />
-
-                  <Text style={[styles.inputLabel, { marginTop: spacing.sm }]}>
-                    Expense Category
-                  </Text>
-                  <QuickChipGroup
-                    options={CATEGORIES.map((c) => ({ label: c, value: c }))}
-                    selectedValue={editExpenseCategory}
-                    onSelect={(val) => setEditExpenseCategory(val)}
-                    scrollable
-                    size="sm"
-                  />
-
-                  <ModernInput
-                    label={t('Amount') || 'Amount'}
-                    required
-                    prefix="₹"
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                    value={editAmount}
-                    onChangeText={setEditAmount}
-                    containerStyle={{ marginTop: spacing.md }}
-                  />
-
-                  <View style={styles.switchRow}>
-                    <View style={{ flex: 1, marginRight: 12 }}>
-                      <Text style={styles.switchTitle}>{t('Paid')}</Text>
-                      <Text style={styles.switchSubtitle}>{t('Toggle off if payment is pending or unpaid')}</Text>
-                    </View>
-                    <Switch
-                      value={editIsPaid}
-                      onValueChange={setEditIsPaid}
-                      trackColor={{ false: colors.slate300, true: colors.primary }}
-                      thumbColor={Platform.OS === 'android' ? (editIsPaid ? colors.primaryDark : colors.slate100) : undefined}
-                    />
-                  </View>
-
-                  {editIsPaid && (
-                    <>
-                      <Text style={[styles.inputLabel, { marginTop: spacing.md }]}>{t('Payment Method')}</Text>
-                      <QuickChipGroup
-                        options={PAYMENT_METHODS.map((m) => ({ label: t(m.label), value: m.value }))}
-                        selectedValue={editPaymentMethod}
-                        onSelect={(val) => setEditPaymentMethod(val)}
-                        size="sm"
-                      />
-                    </>
-                  )}
-
-                  <ModernDatePicker
-                    label={t('Date')}
-                    value={editDate}
-                    onChange={setEditDate}
-                    containerStyle={{ marginTop: spacing.md }}
-                  />
-
-                  <ModernInput
-                    label={t('Notes')}
-                    value={editNotes}
-                    onChangeText={setEditNotes}
-                    multiline
-                    numberOfLines={3}
-                    containerStyle={{ marginTop: spacing.md }}
-                  />
-
-                  <View style={styles.modalActions}>
-                    <TouchableOpacity
-                      style={[styles.modalBtn, styles.cancelBtn]}
-                      onPress={() => setIsEditing(false)}
-                      disabled={updating}
-                    >
-                      <Text style={styles.cancelBtnText}>{t('Back to View')}</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.modalBtn, styles.saveBtn]}
-                      onPress={handleUpdateExpense}
-                      disabled={updating}
-                    >
-                      {updating ? (
-                        <ActivityIndicator color={colors.white} />
-                      ) : (
-                        <Text style={styles.saveBtnText}>{t('Save')}</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.detailsView}>
-                  <View style={styles.detailCard}>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Category:')}</Text>
-                      <Text style={styles.detailValue}>
-                        {selectedExpense?.expense_category}
-                      </Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Amount:')}</Text>
-                      <Text style={[styles.detailValue, { color: colors.primary, fontSize: 16 }]}>
-                        ₹{parseFloat(selectedExpense?.amount as string || '0').toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Status:')}</Text>
-                      <StatusBadge
-                        label={isPaid(selectedExpense?.payment_status) ? t('PAID') : t('UNPAID')}
-                        variant={isPaid(selectedExpense?.payment_status) ? 'success' : 'danger'}
-                        dot={isPaid(selectedExpense?.payment_status)}
-                      />
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Farm:')}</Text>
-                      <Text style={styles.detailValue}>
-                        {farms.find(
-                          (f) =>
-                            f.ulid === selectedExpense?.farm_id || f.id === selectedExpense?.farm_id
-                        )?.name || t('General Farm')}
-                      </Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Payment Method:')}</Text>
-                      <Text style={styles.detailValue}>
-                        {selectedExpense?.payment_method ? t(selectedExpense.payment_method) : '-'}
-                      </Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{t('Date:')}</Text>
-                      <Text style={styles.detailValue}>
-                        {selectedExpense?.date ? selectedExpense.date.split('T')[0] : 'N/A'}
-                      </Text>
-                    </View>
-
-                    {selectedExpense?.notes ? (
-                      <View style={{ marginTop: 8 }}>
-                        <Text style={[styles.detailLabel, { marginBottom: 4 }]}>{t('Notes:')}</Text>
-                        <Text style={[styles.detailValue, { fontWeight: 'normal', color: colors.slate600 }]}>
-                          {selectedExpense.notes}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={[styles.modalActions, { gap: 10 }]}>
-                    <TouchableOpacity
-                      style={[styles.modalBtn, styles.deleteBtn]}
-                      onPress={() => selectedExpense && handleDeleteExpense(selectedExpense)}
-                    >
-                      <Text style={styles.deleteBtnText}>{t('Delete')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.modalBtn, styles.saveBtn]}
-                      onPress={() => selectedExpense && setIsEditing(true)}
-                    >
-                      <Text style={styles.saveBtnText}>{t('Edit Details')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => {
+          setCreateModalVisible(false);
+          setEditingExpense(null);
+        }}
+        onSubmit={handleExpenseFormSubmit}
+        farms={farms}
+        cropCycles={cycles}
+        initialExpense={editingExpense}
+        title={editingExpense ? t('Edit Expense Record') : t('Record Farm Expense')}
+      />
       {/* Confirm Delete Bottom Sheet Modal */}
       <ConfirmModal
         visible={deleteConfirmVisible}

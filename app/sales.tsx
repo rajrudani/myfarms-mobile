@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { salesApi } from '../src/api/sales';
 import { farmsApi } from '../src/api/farms';
 import { cropCyclesApi } from '../src/api/cropCycles';
@@ -42,6 +42,7 @@ const HARVEST_UNIT_OPTIONS = [
 ] as const;
 
 export default function SalesScreen() {
+  const { edit_ulid } = useLocalSearchParams<{ edit_ulid?: string }>();
   const { t } = useTranslation();
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -72,6 +73,8 @@ export default function SalesScreen() {
   // Filters
   const [search, setSearch] = useState('');
   const [selectedFarmFilter, setSelectedFarmFilter] = useState<string | number>('all');
+  const [selectedCycleFilter, setSelectedCycleFilter] = useState<string | number>('all');
+  const [selectedBuyerFilter, setSelectedBuyerFilter] = useState<string | number>('all');
   const [farmFilterModalVisible, setFarmFilterModalVisible] = useState(false);
 
   // Modal Triggers
@@ -155,6 +158,12 @@ export default function SalesScreen() {
     fetchSales(true);
   }, [fetchSales]);
 
+  useFocusEffect(
+    useCallback(() => {
+      fetchSales(false);
+    }, [fetchSales])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchSales(false);
@@ -222,6 +231,15 @@ export default function SalesScreen() {
     }
     setSaleModalVisible(true);
   };
+
+  useEffect(() => {
+    if (!edit_ulid || sales.length === 0) return;
+    const target = sales.find((s) => s.ulid === edit_ulid || s.id?.toString() === edit_ulid);
+    if (target) {
+      openEditModal(target);
+      router.setParams({ edit_ulid: undefined });
+    }
+  }, [edit_ulid, sales]);
 
   // Create Quick Buyer
   const handleCreateQuickBuyer = async () => {
@@ -471,8 +489,37 @@ export default function SalesScreen() {
 
   // Accessible sales for user
   const accessibleSales = useMemo(() => {
-    return sales.filter((s) => permissions.canAccessFarm(user, s.farm_id));
-  }, [sales, user]);
+    const q = search.trim().toLowerCase();
+    return sales.filter((s) => {
+      if (!permissions.canAccessFarm(user, s.farm_id)) return false;
+      if (selectedFarmFilter !== 'all' && s.farm_id?.toString() !== selectedFarmFilter.toString()) return false;
+      if (selectedCycleFilter !== 'all' && s.crop_cycle_id?.toString() !== selectedCycleFilter.toString()) return false;
+      if (selectedBuyerFilter !== 'all') {
+        const bId = s.buyer_id?.toString();
+        const bName = (s.buyer_name || '').toLowerCase();
+        const targetBuyer = buyers.find(b => (b.ulid || b.id)?.toString() === selectedBuyerFilter.toString() || b.id?.toString() === selectedBuyerFilter.toString());
+        const matchesId = bId === selectedBuyerFilter.toString();
+        const matchesName = targetBuyer ? bName === (targetBuyer.name || '').toLowerCase() : false;
+        if (!matchesId && !matchesName) return false;
+      }
+      if (q) {
+        const farmName = ((s as any).farm_name || s.farm?.name || farms.find(f => f.id === s.farm_id)?.name || '').toLowerCase();
+        const cycleObj = cropCycles.find(c => c.id?.toString() === s.crop_cycle_id?.toString() || c.ulid === s.crop_cycle_id);
+        const cycleText = ((s as any).crop_name || s.crop_cycle?.crop_name || cycleObj?.crop_name || cycleObj?.crop_type || '').toLowerCase();
+        const buyerText = (s.buyer_name || '').toLowerCase();
+        const notesText = (s.notes || '').toLowerCase();
+        if (!farmName.includes(q) && !cycleText.includes(q) && !buyerText.includes(q) && !notesText.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [sales, user, selectedFarmFilter, selectedCycleFilter, selectedBuyerFilter, search, farms, cropCycles, buyers]);
+
+  const activeFilterCount =
+    (selectedFarmFilter !== 'all' ? 1 : 0) +
+    (selectedCycleFilter !== 'all' ? 1 : 0) +
+    (selectedBuyerFilter !== 'all' ? 1 : 0);
 
   // Overall summary metrics across currently accessible sales
   const salesSummary = useMemo(() => {
@@ -504,10 +551,10 @@ export default function SalesScreen() {
         <SearchFilterBar
           query={search}
           onChangeQuery={setSearch}
-          placeholder={t('Search sales...')}
+          placeholder={t('Search by farm, crop cycle, or buyer...')}
           hasFilter
-          isFilterActive={selectedFarmFilter !== 'all'}
-          activeFilterCount={selectedFarmFilter !== 'all' ? 1 : 0}
+          isFilterActive={activeFilterCount > 0}
+          activeFilterCount={activeFilterCount}
           onToggleFilter={() => setFarmFilterModalVisible(true)}
         />
       </View>
@@ -1501,80 +1548,96 @@ export default function SalesScreen() {
         icon="trash-outline"
       />
 
-      {/* Farm Filter Bottom Sheet Modal */}
+      {/* Sales Filter Bottom Sheet Modal (Farm, Crop Cycle, Buyer) */}
       <ModalSheet
         visible={farmFilterModalVisible}
         onClose={() => setFarmFilterModalVisible(false)}
-        title={t('Filter by Farm')}
-        kicker={t('Farm Selection')}
+        title={t('Filter Sales')}
+        kicker={t('Farm, Crop Cycle & Buyer')}
+        maxHeight="80%"
       >
-        <View style={styles.filterModalContent}>
-          <TouchableOpacity
-            style={[
-              styles.filterOptionItem,
-              selectedFarmFilter === 'all' && styles.filterOptionItemActive,
-            ]}
-            onPress={() => {
-              setSelectedFarmFilter('all');
-              setFarmFilterModalVisible(false);
-            }}
-            activeOpacity={0.7}
-          >
-            <View style={styles.filterOptionTextCol}>
-              <Text
-                style={[
-                  styles.filterOptionTitle,
-                  selectedFarmFilter === 'all' && styles.filterOptionTitleActive,
-                ]}
-              >
-                {t('All Farms')}
-              </Text>
-              <Text style={styles.filterOptionSub}>
-                {t('Show sales across all farms')}
-              </Text>
-            </View>
-            {selectedFarmFilter === 'all' && (
-              <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-            )}
-          </TouchableOpacity>
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <View style={[styles.filterModalContent, { gap: 12, paddingBottom: 24 }]}>
+            <SearchableSelect
+              label={t('Farm')}
+              allowClear
+              clearLabel={t('All Farms')}
+              placeholder={t('All Farms')}
+              searchPlaceholder={t('Search farms...')}
+              items={accessibleFarms
+                .filter((f) => f.id !== undefined)
+                .map((f) => ({
+                  value: f.id!.toString(),
+                  label: f.name,
+                  sublabel: f.location || undefined,
+                  icon: 'business-outline',
+                }))}
+              value={selectedFarmFilter === 'all' ? null : selectedFarmFilter.toString()}
+              onSelect={(val) => {
+                setSelectedFarmFilter(val || 'all');
+                setSelectedCycleFilter('all');
+              }}
+              emptyMessage={t('No farms found')}
+            />
 
-          {accessibleFarms.map((farm) => {
-            const isSelected = selectedFarmFilter === farm.id;
-            return (
+            <SearchableSelect
+              label={t('Crop Cycle')}
+              allowClear
+              clearLabel={t('All Crop Cycles')}
+              placeholder={t('All Crop Cycles')}
+              searchPlaceholder={t('Search crop cycles...')}
+              items={cropCycles
+                .filter((c) => selectedFarmFilter === 'all' || c.farm_id?.toString() === selectedFarmFilter.toString())
+                .map((c) => ({
+                  value: (c.id || c.ulid || '').toString(),
+                  label: `${c.crop_name || c.crop_type || 'Crop'}${c.season_name ? ` (${c.season_name})` : ''}`,
+                  icon: 'leaf-outline',
+                }))}
+              value={selectedCycleFilter === 'all' ? null : selectedCycleFilter.toString()}
+              onSelect={(val) => setSelectedCycleFilter(val || 'all')}
+              emptyMessage={t('No crop cycles found')}
+            />
+
+            <SearchableSelect
+              label={t('Buyer / Trader')}
+              allowClear
+              clearLabel={t('All Buyers')}
+              placeholder={t('All Buyers')}
+              searchPlaceholder={t('Search buyers...')}
+              items={buyers.map((b) => ({
+                value: (b.id || b.ulid || '').toString(),
+                label: b.name,
+                sublabel: b.company_name || b.phone || undefined,
+                icon: 'person-outline',
+              }))}
+              value={selectedBuyerFilter === 'all' ? null : selectedBuyerFilter.toString()}
+              onSelect={(val) => setSelectedBuyerFilter(val || 'all')}
+              emptyMessage={t('No buyers found')}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
               <TouchableOpacity
-                key={farm.id}
-                style={[
-                  styles.filterOptionItem,
-                  isSelected && styles.filterOptionItemActive,
-                ]}
+                style={[styles.modalBtn, styles.cancelBtn, { flex: 1 }]}
                 onPress={() => {
-                  if (farm.id !== undefined) {
-                    setSelectedFarmFilter(farm.id);
-                  }
+                  setSelectedFarmFilter('all');
+                  setSelectedCycleFilter('all');
+                  setSelectedBuyerFilter('all');
                   setFarmFilterModalVisible(false);
                 }}
                 activeOpacity={0.7}
               >
-                <View style={styles.filterOptionTextCol}>
-                  <Text
-                    style={[
-                      styles.filterOptionTitle,
-                      isSelected && styles.filterOptionTitleActive,
-                    ]}
-                  >
-                    {farm.name}
-                  </Text>
-                  {farm.location ? (
-                    <Text style={styles.filterOptionSub}>{farm.location}</Text>
-                  ) : null}
-                </View>
-                {isSelected && (
-                  <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                )}
+                <Text style={styles.cancelBtnText}>{t('Reset All')}</Text>
               </TouchableOpacity>
-            );
-          })}
-        </View>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.saveBtn, { flex: 1 }]}
+                onPress={() => setFarmFilterModalVisible(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.saveBtnText}>{t('Apply Filters')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </ScrollView>
       </ModalSheet>
     </SafeAreaView>
   );

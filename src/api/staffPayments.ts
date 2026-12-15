@@ -16,7 +16,7 @@ export interface CreatePaymentData {
   farm_staff_id: number;
   amount: number;
   date: string;
-  payment_method: 'cash' | 'google_pay' | 'phonepe' | 'other_upi' | 'bank_transfer';
+  payment_method: string;
   payment_type?: 'daily_expense' | 'other';
   notes?: string | null;
   given_by_id?: number | null;

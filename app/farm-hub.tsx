@@ -29,7 +29,9 @@ import { Farm, CropCycle, FarmExpense, Crop, FarmActivityMaster, FarmActivity, A
 import { useAuth } from '../src/hooks/useAuth';
 import { getBaseUrl, extractErrorMessage } from '../src/api/client';
 import { farmActivitiesApi } from '../src/api/farmActivities';
-import { SearchableSelect, ModalSheet, ModernDatePicker, QuickChipGroup, ChipOption, ModernInput } from '../src/components/ui';
+import { SearchableSelect, ModalSheet, ModernDatePicker, QuickChipGroup, ChipOption, ModernInput, KeyboardModalOverlay } from '../src/components/ui';
+import { ExpenseFormModal, ExpenseFormSubmitPayload } from '../src/components/ExpenseFormModal';
+import { PWA_EXPENSE_CATEGORIES } from '../src/constants/expenseOptions';
 import { colors, radius, spacing, shadows } from '../src/theme/tokens';
 import { useTranslation } from '../src/i18n/I18nContext';
 
@@ -434,8 +436,19 @@ export default function FarmHubScreen() {
   // Tab Search & Filter States
   const [cycleSearchQuery, setCycleSearchQuery] = useState('');
   const [cycleStatusFilter, setCycleStatusFilter] = useState<'all' | 'active' | 'harvested'>('all');
-  const [activityStatusFilter, setActivityStatusFilter] = useState<'all' | 'completed' | 'scheduled'>('all');
+  const [activityStatusFilter, setActivityStatusFilter] = useState<'all' | 'scheduled' | 'in_progress' | 'completed' | 'cancelled'>('all');
+  const [activityFilterCycleId, setActivityFilterCycleId] = useState<string>('');
+  const [activityFilterMasterId, setActivityFilterMasterId] = useState<string>('');
+  const [activityFilterDateFrom, setActivityFilterDateFrom] = useState<string>('');
+  const [activityFilterDateTo, setActivityFilterDateTo] = useState<string>('');
+  const [statusPickerActivity, setStatusPickerActivity] = useState<FarmActivity | null>(null);
+  const [updatingActivityStatus, setUpdatingActivityStatus] = useState(false);
+
   const [expenseStatusFilter, setExpenseStatusFilter] = useState<'all' | 'completed' | 'open'>('all');
+  const [expenseFilterCycleId, setExpenseFilterCycleId] = useState<string>('');
+  const [expenseFilterCategory, setExpenseFilterCategory] = useState<string>('');
+  const [expenseFilterDateFrom, setExpenseFilterDateFrom] = useState<string>('');
+  const [expenseFilterDateTo, setExpenseFilterDateTo] = useState<string>('');
   const [filterModalTab, setFilterModalTab] = useState<'cycles' | 'activities' | 'expenses' | null>(null);
 
   // Lazy loading flags: only Crops loaded initially, Activities & Expenses loaded on tab click
@@ -649,6 +662,9 @@ export default function FarmHubScreen() {
           per_page: 15,
           search: search.trim() || undefined,
           status: status === 'all' ? undefined : status,
+          crop_cycle_id: activityFilterCycleId || undefined,
+          date_from: activityFilterDateFrom || undefined,
+          date_to: activityFilterDateTo || undefined,
         }),
         activityMastersList.length <= fallbackActivityMasters.length ? mastersApi.getActivities() : Promise.resolve(null),
         inputProductsList.length === 0 ? mastersApi.getInputProducts() : Promise.resolve(null),
@@ -705,6 +721,10 @@ export default function FarmHubScreen() {
         per_page: 15,
         search: search.trim() || undefined,
         payment_status: status === 'all' ? undefined : (status === 'completed' ? 'completed' : 'pending'),
+        crop_cycle_id: expenseFilterCycleId || undefined,
+        expense_category: expenseFilterCategory || undefined,
+        date_from: expenseFilterDateFrom || undefined,
+        date_to: expenseFilterDateTo || undefined,
       });
 
       const expData = res.data || [];
@@ -737,6 +757,9 @@ export default function FarmHubScreen() {
         per_page: 15,
         search: activitiesSearchQuery.trim() || undefined,
         status: activityStatusFilter === 'all' ? undefined : activityStatusFilter,
+        crop_cycle_id: activityFilterCycleId || undefined,
+        date_from: activityFilterDateFrom || undefined,
+        date_to: activityFilterDateTo || undefined,
       });
 
       const newItems = res.data || [];
@@ -774,6 +797,10 @@ export default function FarmHubScreen() {
         per_page: 15,
         search: expensesSearchQuery.trim() || undefined,
         payment_status: expenseStatusFilter === 'all' ? undefined : (expenseStatusFilter === 'completed' ? 'completed' : 'pending'),
+        crop_cycle_id: expenseFilterCycleId || undefined,
+        expense_category: expenseFilterCategory || undefined,
+        date_from: expenseFilterDateFrom || undefined,
+        date_to: expenseFilterDateTo || undefined,
       });
 
       const newItems = res.data || [];
@@ -803,7 +830,7 @@ export default function FarmHubScreen() {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [activitiesSearchQuery, activityStatusFilter]);
+  }, [activitiesSearchQuery, activityStatusFilter, activityFilterCycleId, activityFilterMasterId, activityFilterDateFrom, activityFilterDateTo]);
 
   // Debounced server-side search & filter for Expenses
   useEffect(() => {
@@ -813,7 +840,7 @@ export default function FarmHubScreen() {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [expensesSearchQuery, expenseStatusFilter]);
+  }, [expensesSearchQuery, expenseStatusFilter, expenseFilterCycleId, expenseFilterCategory, expenseFilterDateFrom, expenseFilterDateTo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1444,16 +1471,31 @@ export default function FarmHubScreen() {
   };
 
   const handleOpenExpenseView = (expense: FarmExpense) => {
-    setSelectedExpense(expense);
-    setEditSelectedCycleId(expense.crop_cycle_id?.toString() || '');
-    setEditExpenseDate(expense.date ? expense.date.split('T')[0] : '');
-    setEditExpenseCategory(expense.expense_category || 'Labor');
-    setEditExpenseAmount(expense.amount?.toString() || '');
-    setEditPaymentMethod(expense.payment_method || 'Cash');
-    setEditPaymentStatus(expense.payment_status || 'PAID');
-    setEditExpenseNotes(expense.notes || '');
-    setIsEditingExpense(false);
-    setExpenseDetailVisible(true);
+    router.push({
+      pathname: '/expense-view',
+      params: {
+        expense_ulid: expense.ulid || '',
+        expense_id: expense.id?.toString() || '',
+      },
+    });
+  };
+
+  const handleQuickUpdateActivityStatus = async (newStatus: 'scheduled' | 'in_progress' | 'completed' | 'cancelled') => {
+    if (!statusPickerActivity) return;
+    const id = statusPickerActivity.ulid || statusPickerActivity.id;
+    if (!id) return;
+    setUpdatingActivityStatus(true);
+    try {
+      await farmActivitiesApi.update(id, { status: newStatus });
+      setActivities(prev =>
+        prev.map(a => ((a.ulid || a.id) === id ? { ...a, status: newStatus } : a))
+      );
+      setStatusPickerActivity(null);
+    } catch (err) {
+      Alert.alert(t('Error'), extractErrorMessage(err, t('Failed to update status.')));
+    } finally {
+      setUpdatingActivityStatus(false);
+    }
   };
 
   const handleOpenExpenseEdit = (expense: FarmExpense) => {
@@ -1844,7 +1886,10 @@ export default function FarmHubScreen() {
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.filterBtn, activityStatusFilter !== 'all' && styles.filterBtnActive]}
+                  style={[
+                    styles.filterBtn,
+                    (activityStatusFilter !== 'all' || !!activityFilterCycleId || !!activityFilterMasterId || !!activityFilterDateFrom || !!activityFilterDateTo) && styles.filterBtnActive,
+                  ]}
                   onPress={() => setFilterModalTab('activities')}
                   activeOpacity={0.7}
                   accessibilityLabel="Filter activities"
@@ -1852,25 +1897,53 @@ export default function FarmHubScreen() {
                   <Ionicons
                     name="funnel-outline"
                     size={19}
-                    color={activityStatusFilter !== 'all' ? '#ffffff' : '#64748b'}
+                    color={(activityStatusFilter !== 'all' || !!activityFilterCycleId || !!activityFilterMasterId || !!activityFilterDateFrom || !!activityFilterDateTo) ? '#ffffff' : '#64748b'}
                   />
                 </TouchableOpacity>
               </View>
 
-              {activityStatusFilter !== 'all' && (
-                <View style={styles.activeFilterRow}>
-                  <View style={styles.activeFilterChip}>
-                    <Text style={styles.activeFilterChipText}>
-                      {t('Status')}: {activityStatusFilter === 'completed' ? t('Completed') : t('Scheduled')}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => setActivityStatusFilter('all')}
-                      style={styles.activeFilterChipClear}
-                      accessibilityLabel="Reset filter"
-                    >
-                      <Ionicons name="close" size={13} color="#ffffff" />
-                    </TouchableOpacity>
-                  </View>
+              {(activityStatusFilter !== 'all' || !!activityFilterCycleId || !!activityFilterMasterId || !!activityFilterDateFrom || !!activityFilterDateTo) && (
+                <View style={[styles.activeFilterRow, { flexWrap: 'wrap', gap: 6 }]}>
+                  {activityStatusFilter !== 'all' && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Status')}: {t(activityStatusFilter === 'in_progress' ? 'In Progress' : activityStatusFilter.charAt(0).toUpperCase() + activityStatusFilter.slice(1))}
+                      </Text>
+                      <TouchableOpacity onPress={() => setActivityStatusFilter('all')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {!!activityFilterCycleId && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Crop Cycle')}: {cycles.find(c => (c.ulid || c.id?.toString()) === activityFilterCycleId || c.id?.toString() === activityFilterCycleId)?.crop_name || t('Selected')}
+                      </Text>
+                      <TouchableOpacity onPress={() => setActivityFilterCycleId('')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {!!activityFilterMasterId && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Activity Type')}: {activityMastersList.find(m => m.id.toString() === activityFilterMasterId)?.name || t('Selected')}
+                      </Text>
+                      <TouchableOpacity onPress={() => setActivityFilterMasterId('')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {(!!activityFilterDateFrom || !!activityFilterDateTo) && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Date')}: {activityFilterDateFrom || '...'} - {activityFilterDateTo || '...'}
+                      </Text>
+                      <TouchableOpacity onPress={() => { setActivityFilterDateFrom(''); setActivityFilterDateTo(''); }} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </View>
               )}
             </View>
@@ -1882,8 +1955,14 @@ export default function FarmHubScreen() {
               </View>
             ) : (() => {
               const filtered = (activities || []).filter(act => {
-                if (activityStatusFilter === 'completed' && act.status !== 'completed') return false;
-                if (activityStatusFilter === 'scheduled' && act.status !== 'scheduled') return false;
+                if (activityStatusFilter !== 'all' && act.status !== activityStatusFilter) return false;
+                if (activityFilterCycleId && act.crop_cycle_id?.toString() !== activityFilterCycleId && act.crop_cycle?.ulid !== activityFilterCycleId) return false;
+                if (activityFilterMasterId) {
+                  const mId = (act.farm_activity_master_id || act.farm_activity_master?.id)?.toString();
+                  if (mId !== activityFilterMasterId) return false;
+                }
+                if (activityFilterDateFrom && act.date && act.date.split('T')[0] < activityFilterDateFrom) return false;
+                if (activityFilterDateTo && act.date && act.date.split('T')[0] > activityFilterDateTo) return false;
                 if (!activitiesSearchQuery) return true;
                 const query = activitiesSearchQuery.toLowerCase();
                 const name = (act.activity_type || act.farm_activity_master?.name || '').toLowerCase();
@@ -1996,13 +2075,18 @@ export default function FarmHubScreen() {
 
                                 const rows: { label: string; value: string }[] = [];
                                 if (details && typeof details === 'object' && Object.keys(details).length > 0) {
+                                  const hasQuantity = details.quantity !== undefined && details.quantity !== null && details.quantity !== '';
+                                  const qtyUnitVal = details.quantity_unit || details.unit || '';
                                   Object.keys(details).forEach(key => {
+                                    if (hasQuantity && (key === 'quantity_unit' || key === 'unit')) return;
                                     const val = details[key];
                                     if (val !== undefined && val !== null && val !== '') {
                                       const fieldDef = fields.find(f => f.key === key);
                                       const label = fieldDef ? fieldDef.label : (key.charAt(0).toUpperCase() + key.slice(1).replace('_', ' '));
                                       let displayVal = '';
-                                      if (fieldDef?.type === 'boolean') {
+                                      if (key === 'quantity' && qtyUnitVal) {
+                                        displayVal = `${val}${qtyUnitVal}`;
+                                      } else if (fieldDef?.type === 'boolean') {
                                         displayVal = val ? 'Yes' : 'No';
                                       } else if (fieldDef?.type === 'morph') {
                                         const prod = inputProductsList.find(p => p.id.toString() === val.toString());
@@ -2020,6 +2104,12 @@ export default function FarmHubScreen() {
                                 }
 
                                 const detailsLine = rows.map(r => `${r.label}: ${r.value}`).join('  •  ');
+                                const isChangeableStatus = act.status === 'scheduled' || act.status === 'in_progress';
+                                const statusLabel = act.status === 'in_progress'
+                                  ? t('In Progress')
+                                  : act.status
+                                    ? t(act.status.charAt(0).toUpperCase() + act.status.slice(1))
+                                    : '';
 
                                 return (
                                   <TouchableOpacity 
@@ -2039,16 +2129,25 @@ export default function FarmHubScreen() {
                                   >
                                     {/* Activity title and status row */}
                                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                                      <Text style={{ fontSize: 14, fontWeight: '700', color: '#334155' }}>
+                                      <Text style={{ fontSize: 14, fontWeight: '700', color: '#334155', flex: 1, marginRight: 8 }}>
                                         {act.activity_type || act.farm_activity_master?.name}
                                       </Text>
-                                      <View style={[
-                                        styles.statusPillActive, 
-                                        act.status === 'completed' ? { backgroundColor: '#dcfce7' } :
-                                        act.status === 'scheduled' ? { backgroundColor: '#fef9c3' } :
-                                        act.status === 'cancelled' ? { backgroundColor: '#fee2e2' } :
-                                        { backgroundColor: '#dbeafe' }
-                                      ]}>
+                                      <TouchableOpacity
+                                        disabled={!isChangeableStatus}
+                                        onPress={(e) => {
+                                          e?.stopPropagation?.();
+                                          if (isChangeableStatus) setStatusPickerActivity(act);
+                                        }}
+                                        activeOpacity={0.7}
+                                        style={[
+                                          styles.statusPillActive,
+                                          { flexDirection: 'row', alignItems: 'center', gap: 3 },
+                                          act.status === 'completed' ? { backgroundColor: '#dcfce7' } :
+                                          act.status === 'scheduled' ? { backgroundColor: '#fef9c3' } :
+                                          act.status === 'cancelled' ? { backgroundColor: '#fee2e2' } :
+                                          { backgroundColor: '#dbeafe' }
+                                        ]}
+                                      >
                                         <Text style={[
                                           styles.statusPillText, 
                                           act.status === 'completed' ? { color: '#15803d' } :
@@ -2056,9 +2155,16 @@ export default function FarmHubScreen() {
                                           act.status === 'cancelled' ? { color: '#b91c1c' } :
                                           { color: '#1d4ed8' }
                                         ]}>
-                                          {act.status ? act.status.charAt(0).toUpperCase() + act.status.slice(1) : ''}
+                                          {statusLabel}
                                         </Text>
-                                      </View>
+                                        {isChangeableStatus && (
+                                          <Ionicons
+                                            name="chevron-down"
+                                            size={12}
+                                            color={act.status === 'scheduled' ? '#a16207' : '#1d4ed8'}
+                                          />
+                                        )}
+                                      </TouchableOpacity>
                                     </View>
 
                                     {/* Inline parameters text (Matches PWA) */}
@@ -2137,7 +2243,10 @@ export default function FarmHubScreen() {
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.filterBtn, expenseStatusFilter !== 'all' && styles.filterBtnActive]}
+                  style={[
+                    styles.filterBtn,
+                    (expenseStatusFilter !== 'all' || !!expenseFilterCycleId || !!expenseFilterCategory || !!expenseFilterDateFrom || !!expenseFilterDateTo) && styles.filterBtnActive,
+                  ]}
                   onPress={() => setFilterModalTab('expenses')}
                   activeOpacity={0.7}
                   accessibilityLabel="Filter expenses"
@@ -2145,25 +2254,53 @@ export default function FarmHubScreen() {
                   <Ionicons
                     name="funnel-outline"
                     size={19}
-                    color={expenseStatusFilter !== 'all' ? '#ffffff' : '#64748b'}
+                    color={(expenseStatusFilter !== 'all' || !!expenseFilterCycleId || !!expenseFilterCategory || !!expenseFilterDateFrom || !!expenseFilterDateTo) ? '#ffffff' : '#64748b'}
                   />
                 </TouchableOpacity>
               </View>
 
-              {expenseStatusFilter !== 'all' && (
-                <View style={styles.activeFilterRow}>
-                  <View style={styles.activeFilterChip}>
-                    <Text style={styles.activeFilterChipText}>
-                      {t('Payment Status')}: {expenseStatusFilter === 'completed' ? t('Paid') : t('Pending')}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => setExpenseStatusFilter('all')}
-                      style={styles.activeFilterChipClear}
-                      accessibilityLabel="Reset filter"
-                    >
-                      <Ionicons name="close" size={13} color="#ffffff" />
-                    </TouchableOpacity>
-                  </View>
+              {(expenseStatusFilter !== 'all' || !!expenseFilterCycleId || !!expenseFilterCategory || !!expenseFilterDateFrom || !!expenseFilterDateTo) && (
+                <View style={[styles.activeFilterRow, { flexWrap: 'wrap', gap: 6 }]}>
+                  {expenseStatusFilter !== 'all' && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Payment Status')}: {expenseStatusFilter === 'completed' ? t('Paid') : t('Pending')}
+                      </Text>
+                      <TouchableOpacity onPress={() => setExpenseStatusFilter('all')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {!!expenseFilterCycleId && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Crop Cycle')}: {cycles.find(c => (c.ulid || c.id?.toString()) === expenseFilterCycleId || c.id?.toString() === expenseFilterCycleId)?.crop_name || t('Selected')}
+                      </Text>
+                      <TouchableOpacity onPress={() => setExpenseFilterCycleId('')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {!!expenseFilterCategory && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Category')}: {t(expenseFilterCategory)}
+                      </Text>
+                      <TouchableOpacity onPress={() => setExpenseFilterCategory('')} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {(!!expenseFilterDateFrom || !!expenseFilterDateTo) && (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterChipText}>
+                        {t('Date')}: {expenseFilterDateFrom || '...'} - {expenseFilterDateTo || '...'}
+                      </Text>
+                      <TouchableOpacity onPress={() => { setExpenseFilterDateFrom(''); setExpenseFilterDateTo(''); }} style={styles.activeFilterChipClear}>
+                        <Ionicons name="close" size={13} color="#ffffff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </View>
               )}
             </View>
@@ -2178,6 +2315,10 @@ export default function FarmHubScreen() {
                 const isPaid = item.payment_status?.toLowerCase() === 'completed' || item.payment_status?.toLowerCase() === 'paid';
                 if (expenseStatusFilter === 'completed' && !isPaid) return false;
                 if (expenseStatusFilter === 'open' && isPaid) return false;
+                if (expenseFilterCycleId && item.crop_cycle_id?.toString() !== expenseFilterCycleId && item.crop_cycle?.ulid !== expenseFilterCycleId) return false;
+                if (expenseFilterCategory && item.expense_category !== expenseFilterCategory) return false;
+                if (expenseFilterDateFrom && item.date && item.date.split('T')[0] < expenseFilterDateFrom) return false;
+                if (expenseFilterDateTo && item.date && item.date.split('T')[0] > expenseFilterDateTo) return false;
                 if (!expensesSearchQuery) return true;
                 const query = expensesSearchQuery.toLowerCase();
                 const category = (item.expense_category || '').toLowerCase();
@@ -2393,10 +2534,7 @@ export default function FarmHubScreen() {
         visible={cycleModalVisible}
         onRequestClose={() => setCycleModalVisible(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <CalendarOverlay
               visible={calendarVisible && (calendarTarget === 'start' || calendarTarget === 'expected')}
@@ -2464,7 +2602,7 @@ export default function FarmHubScreen() {
                 </ScrollView>
               </View>
             )}
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <View style={styles.modalHeaderRow}>
                 <Text style={styles.modalTitle}>{t('New Crop Cycle')}</Text>
                 <TouchableOpacity onPress={() => setCycleModalVisible(false)}>
@@ -2583,7 +2721,7 @@ export default function FarmHubScreen() {
               </View>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Schedule / Add Activity ModalSheet */}
@@ -2835,123 +2973,29 @@ export default function FarmHubScreen() {
         </ScrollView>
       </ModalSheet>
 
-      {/* Log Farm Expense / Payment ModalSheet */}
-      <ModalSheet
+      {/* Shared PWA-Aligned Log Farm Expense Modal */}
+      <ExpenseFormModal
         visible={expenseModalVisible}
         onClose={() => setExpenseModalVisible(false)}
+        onSubmit={async (payload: ExpenseFormSubmitPayload) => {
+          const created = await expensesApi.create(payload as FarmExpense);
+          setExpenseModalVisible(false);
+          fetchExpensesTab(1, expensesSearchQuery, expenseStatusFilter);
+          if (created?.ulid || created?.id) {
+            router.push({
+              pathname: '/expense-view',
+              params: {
+                expense_ulid: created.ulid || '',
+                expense_id: created.id?.toString() || '',
+              },
+            });
+          }
+        }}
+        lockedFarmId={farm?.id || farmIdentifier || null}
+        cropCycles={cycles}
         title={t('Log Farm Expense')}
-        maxHeight="88%"
-      >
-        <ScrollView showsVerticalScrollIndicator={false}>
-          <Text style={styles.inputLabel}>{t('Expense Category *')}</Text>
-          <View style={styles.chipSelectorWrap}>
-            {EXPENSE_CATEGORIES.map((cat) => {
-              const isSel = expenseCategory === cat;
-              return (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.masterChip, isSel && styles.masterChipSelected]}
-                  onPress={() => setExpenseCategory(cat)}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[styles.masterChipText, isSel && styles.masterChipTextSelected]}
-                  >
-                    {t(cat)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <ModernInput
-            label={t('Amount')}
-            required
-            value={expenseAmount}
-            onChangeText={setExpenseAmount}
-            keyboardType="decimal-pad"
-            placeholder="0.00"
-            placeholderTextColor={colors.slate400}
-            prefix={<Text style={{ color: '#059669', fontWeight: '700', marginRight: 4 }}>₹</Text>}
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <ModernDatePicker
-            label={t('Expense Date')}
-            value={expenseDate}
-            onChange={setExpenseDate}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          {/* Paid Toggle Switch */}
-          <View style={[styles.switchRow, { marginTop: spacing.xs }]}>
-            <View style={{ flex: 1, paddingRight: spacing.sm }}>
-              <Text style={styles.switchTitle}>{t('Paid')}</Text>
-              <Text style={styles.switchSubtitle}>
-                {expenseIsPaid ? t('Expense has been settled') : t('Expense is pending / unpaid')}
-              </Text>
-            </View>
-            <Switch
-              value={expenseIsPaid}
-              onValueChange={(val) => {
-                setExpenseIsPaid(val);
-                if (!val) setExpensePaymentMethod('');
-                else if (!expensePaymentMethod) setExpensePaymentMethod('cash');
-              }}
-              trackColor={{ false: colors.slate200, true: '#86efac' }}
-              thumbColor={expenseIsPaid ? colors.primary : colors.slate400}
-            />
-          </View>
-
-          {/* Payment Method (conditional) */}
-          {expenseIsPaid && (
-            <View style={{ marginTop: spacing.sm }}>
-              <Text style={styles.inputLabel}>{t('Payment Method')}</Text>
-              <QuickChipGroup
-                options={expensePaymentMethodOptions}
-                selectedValue={expensePaymentMethod}
-                onSelect={(val) => setExpensePaymentMethod(val.toString())}
-                size="sm"
-              />
-            </View>
-          )}
-
-          <ModernInput
-            label={t('Notes')}
-            value={expenseNotes}
-            onChangeText={setExpenseNotes}
-            placeholder={t('Vendor name, bill number, remarks...')}
-            placeholderTextColor={colors.slate400}
-            multiline
-            numberOfLines={3}
-            containerStyle={{ marginTop: spacing.md, marginBottom: spacing.md }}
-          />
-
-          <View style={styles.modalActions}>
-            <TouchableOpacity
-              style={[styles.modalBtn, styles.cancelBtn]}
-              onPress={() => setExpenseModalVisible(false)}
-              disabled={savingExpense}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.modalBtn, styles.saveBtn]}
-              onPress={handleCreateExpense}
-              disabled={savingExpense}
-              activeOpacity={0.7}
-            >
-              {savingExpense ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <Text style={styles.saveBtnText}>{t('Save Expense')}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </ModalSheet>
+        submitLabel={t('Save Expense')}
+      />
 
       {/* Crop Cycle Detail & Edit Modal */}
       <Modal
@@ -2960,10 +3004,7 @@ export default function FarmHubScreen() {
         visible={cycleDetailVisible}
         onRequestClose={() => setCycleDetailVisible(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <CalendarOverlay
               visible={calendarVisible && (calendarTarget === 'editStart' || calendarTarget === 'editExpected' || calendarTarget === 'editActual')}
@@ -2975,7 +3016,7 @@ export default function FarmHubScreen() {
               onSelect={handleSelectCalendarDate}
               title={calendarTitle}
             />
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <View style={styles.modalHeaderRow}>
                 <Text style={styles.modalTitle}>
                   {isEditingCycle ? t('Manage Crop Cycle') : t('Crop Cycle Details')}
@@ -3211,7 +3252,7 @@ export default function FarmHubScreen() {
               )}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Expense Detail & Edit Modal */}
@@ -3421,11 +3462,12 @@ export default function FarmHubScreen() {
           filterModalTab === 'cycles'
             ? t('Filter Crops by Status')
             : filterModalTab === 'activities'
-            ? t('Filter Activities by Status')
-            : t('Filter Expenses by Status')
+            ? t('Filter Activities')
+            : t('Filter Expenses')
         }
-        maxHeight="50%"
+        maxHeight={filterModalTab === 'cycles' ? '50%' : '85%'}
       >
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 8, paddingBottom: 24 }}>
           {/* CROPS FILTERS */}
           {filterModalTab === 'cycles' && (
@@ -3542,11 +3584,15 @@ export default function FarmHubScreen() {
           {/* ACTIVITIES FILTERS */}
           {filterModalTab === 'activities' && (
             <>
-              {activityStatusFilter !== 'all' && (
+              {(activityStatusFilter !== 'all' || !!activityFilterCycleId || !!activityFilterMasterId || !!activityFilterDateFrom || !!activityFilterDateTo) && (
                 <TouchableOpacity
                   style={styles.filterResetBtnContainer}
                   onPress={() => {
                     setActivityStatusFilter('all');
+                    setActivityFilterCycleId('');
+                    setActivityFilterMasterId('');
+                    setActivityFilterDateFrom('');
+                    setActivityFilterDateTo('');
                     setFilterModalTab(null);
                   }}
                   activeOpacity={0.7}
@@ -3555,98 +3601,78 @@ export default function FarmHubScreen() {
                 </TouchableOpacity>
               )}
 
-              <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  activityStatusFilter === 'all' && styles.filterOptionItemActive,
+              <Text style={styles.inputLabel}>{t('Status')}</Text>
+              <QuickChipGroup
+                options={[
+                  { label: t('All'), value: 'all' },
+                  { label: t('Scheduled'), value: 'scheduled' },
+                  { label: t('In Progress'), value: 'in_progress' },
+                  { label: t('Completed'), value: 'completed' },
+                  { label: t('Cancelled'), value: 'cancelled' },
                 ]}
-                onPress={() => {
-                  setActivityStatusFilter('all');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#64748b' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      activityStatusFilter === 'all' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('All Activities')}
-                  </Text>
+                selectedValue={activityStatusFilter}
+                onSelect={(val) => setActivityStatusFilter(val as any)}
+                scrollable
+                size="sm"
+              />
+
+              <SearchableSelect
+                label={t('Crop Cycle')}
+                allowClear
+                clearLabel={t('All Crop Cycles')}
+                placeholder={t('All Crop Cycles')}
+                searchPlaceholder={t('Search crop cycles...')}
+                items={cycles.map(c => ({
+                  value: (c.ulid || c.id!).toString(),
+                  label: `${c.crop_name || c.crop_type || 'Crop'}${c.season_name ? ` (${c.season_name})` : ''}`,
+                  icon: 'leaf-outline',
+                }))}
+                value={activityFilterCycleId || null}
+                onSelect={(val) => setActivityFilterCycleId(val || '')}
+                emptyMessage={t('No crop cycles found')}
+              />
+
+              <SearchableSelect
+                label={t('Activity Type')}
+                allowClear
+                clearLabel={t('All Activity Types')}
+                placeholder={t('All Activity Types')}
+                searchPlaceholder={t('Search activity types...')}
+                items={activityMastersList.map(m => ({
+                  value: m.id.toString(),
+                  label: t(m.name),
+                  icon: 'construct-outline',
+                }))}
+                value={activityFilterMasterId || null}
+                onSelect={(val) => setActivityFilterMasterId(val || '')}
+                emptyMessage={t('No activity types found')}
+              />
+
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('From Date')}
+                    value={activityFilterDateFrom}
+                    onChange={setActivityFilterDateFrom}
+                    placeholder={t('Start date')}
+                  />
                 </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>{activities.length}</Text>
-                  {activityStatusFilter === 'all' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('To Date')}
+                    value={activityFilterDateTo}
+                    onChange={setActivityFilterDateTo}
+                    placeholder={t('End date')}
+                  />
                 </View>
-              </TouchableOpacity>
+              </View>
 
               <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  activityStatusFilter === 'completed' && styles.filterOptionItemActive,
-                ]}
-                onPress={() => {
-                  setActivityStatusFilter('completed');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
+                style={[styles.modalBtn, styles.saveBtn, { marginTop: 12 }]}
+                onPress={() => setFilterModalTab(null)}
+                activeOpacity={0.8}
               >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#22c55e' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      activityStatusFilter === 'completed' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('Completed Activities')}
-                  </Text>
-                </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>
-                    {activities.filter(a => a.status === 'completed').length}
-                  </Text>
-                  {activityStatusFilter === 'completed' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  activityStatusFilter === 'scheduled' && styles.filterOptionItemActive,
-                ]}
-                onPress={() => {
-                  setActivityStatusFilter('scheduled');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#3b82f6' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      activityStatusFilter === 'scheduled' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('Scheduled Activities')}
-                  </Text>
-                </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>
-                    {activities.filter(a => a.status === 'scheduled').length}
-                  </Text>
-                  {activityStatusFilter === 'scheduled' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
-                </View>
+                <Text style={styles.saveBtnText}>{t('Apply Filters')}</Text>
               </TouchableOpacity>
             </>
           )}
@@ -3654,11 +3680,15 @@ export default function FarmHubScreen() {
           {/* EXPENSES FILTERS */}
           {filterModalTab === 'expenses' && (
             <>
-              {expenseStatusFilter !== 'all' && (
+              {(expenseStatusFilter !== 'all' || !!expenseFilterCycleId || !!expenseFilterCategory || !!expenseFilterDateFrom || !!expenseFilterDateTo) && (
                 <TouchableOpacity
                   style={styles.filterResetBtnContainer}
                   onPress={() => {
                     setExpenseStatusFilter('all');
+                    setExpenseFilterCycleId('');
+                    setExpenseFilterCategory('');
+                    setExpenseFilterDateFrom('');
+                    setExpenseFilterDateTo('');
                     setFilterModalTab(null);
                   }}
                   activeOpacity={0.7}
@@ -3667,101 +3697,122 @@ export default function FarmHubScreen() {
                 </TouchableOpacity>
               )}
 
-              <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  expenseStatusFilter === 'all' && styles.filterOptionItemActive,
+              <Text style={styles.inputLabel}>{t('Payment Status')}</Text>
+              <QuickChipGroup
+                options={[
+                  { label: t('All'), value: 'all' },
+                  { label: t('Paid'), value: 'completed' },
+                  { label: t('Pending'), value: 'open' },
                 ]}
-                onPress={() => {
-                  setExpenseStatusFilter('all');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#64748b' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      expenseStatusFilter === 'all' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('All Expenses')}
-                  </Text>
+                selectedValue={expenseStatusFilter}
+                onSelect={(val) => setExpenseStatusFilter(val as any)}
+                scrollable
+                size="sm"
+              />
+
+              <SearchableSelect
+                label={t('Crop Cycle')}
+                allowClear
+                clearLabel={t('All Crop Cycles')}
+                placeholder={t('All Crop Cycles')}
+                searchPlaceholder={t('Search crop cycles...')}
+                items={cycles.map(c => ({
+                  value: (c.ulid || c.id!).toString(),
+                  label: `${c.crop_name || c.crop_type || 'Crop'}${c.season_name ? ` (${c.season_name})` : ''}`,
+                  icon: 'leaf-outline',
+                }))}
+                value={expenseFilterCycleId || null}
+                onSelect={(val) => setExpenseFilterCycleId(val || '')}
+                emptyMessage={t('No crop cycles found')}
+              />
+
+              <SearchableSelect
+                label={t('Expense Category')}
+                allowClear
+                clearLabel={t('All Categories')}
+                placeholder={t('All Categories')}
+                searchPlaceholder={t('Search categories...')}
+                items={PWA_EXPENSE_CATEGORIES.map(cat => ({
+                  value: cat,
+                  label: t(cat),
+                  icon: 'pricetag-outline',
+                }))}
+                value={expenseFilterCategory || null}
+                onSelect={(val) => setExpenseFilterCategory(val || '')}
+                emptyMessage={t('No categories found')}
+              />
+
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('From Date')}
+                    value={expenseFilterDateFrom}
+                    onChange={setExpenseFilterDateFrom}
+                    placeholder={t('Start date')}
+                  />
                 </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>{expenses.length}</Text>
-                  {expenseStatusFilter === 'all' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('To Date')}
+                    value={expenseFilterDateTo}
+                    onChange={setExpenseFilterDateTo}
+                    placeholder={t('End date')}
+                  />
                 </View>
-              </TouchableOpacity>
+              </View>
 
               <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  expenseStatusFilter === 'completed' && styles.filterOptionItemActive,
-                ]}
-                onPress={() => {
-                  setExpenseStatusFilter('completed');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
+                style={[styles.modalBtn, styles.saveBtn, { marginTop: 12 }]}
+                onPress={() => setFilterModalTab(null)}
+                activeOpacity={0.8}
               >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#22c55e' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      expenseStatusFilter === 'completed' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('Paid Expenses')}
-                  </Text>
-                </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>
-                    {expenses.filter(e => e.payment_status?.toLowerCase() === 'paid' || e.payment_status?.toLowerCase() === 'completed').length}
-                  </Text>
-                  {expenseStatusFilter === 'completed' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.filterOptionItem,
-                  expenseStatusFilter === 'open' && styles.filterOptionItemActive,
-                ]}
-                onPress={() => {
-                  setExpenseStatusFilter('open');
-                  setFilterModalTab(null);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.filterOptionLeft}>
-                  <View style={[styles.filterOptionDot, { backgroundColor: '#f59e0b' }]} />
-                  <Text
-                    style={[
-                      styles.filterOptionText,
-                      expenseStatusFilter === 'open' && styles.filterOptionTextActive,
-                    ]}
-                  >
-                    {t('Pending Expenses')}
-                  </Text>
-                </View>
-                <View style={styles.filterOptionRight}>
-                  <Text style={styles.filterOptionBadge}>
-                    {expenses.filter(e => e.payment_status?.toLowerCase() === 'pending' || e.payment_status?.toLowerCase() === 'open').length}
-                  </Text>
-                  {expenseStatusFilter === 'open' && (
-                    <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
-                  )}
-                </View>
+                <Text style={styles.saveBtnText}>{t('Apply Filters')}</Text>
               </TouchableOpacity>
             </>
           )}
+        </View>
+        </ScrollView>
+      </ModalSheet>
+
+      {/* Quick Activity Status Picker ModalSheet (QA-020) */}
+      <ModalSheet
+        visible={statusPickerActivity !== null}
+        onClose={() => !updatingActivityStatus && setStatusPickerActivity(null)}
+        title={t('Update Activity Status')}
+        maxHeight="45%"
+      >
+        <View style={{ gap: 8, paddingBottom: 24 }}>
+          {(
+            [
+              { value: 'scheduled', label: t('Scheduled'), dot: '#f59e0b' },
+              { value: 'in_progress', label: t('In Progress'), dot: '#3b82f6' },
+              { value: 'completed', label: t('Completed'), dot: '#22c55e' },
+              { value: 'cancelled', label: t('Cancelled'), dot: '#ef4444' },
+            ] as const
+          ).map((opt) => {
+            const isCurrent = statusPickerActivity?.status === opt.value;
+            return (
+              <TouchableOpacity
+                key={opt.value}
+                style={[styles.filterOptionItem, isCurrent && styles.filterOptionItemActive]}
+                disabled={updatingActivityStatus}
+                onPress={() => handleQuickUpdateActivityStatus(opt.value)}
+                activeOpacity={0.7}
+              >
+                <View style={styles.filterOptionLeft}>
+                  <View style={[styles.filterOptionDot, { backgroundColor: opt.dot }]} />
+                  <Text style={[styles.filterOptionText, isCurrent && styles.filterOptionTextActive]}>
+                    {opt.label}
+                  </Text>
+                </View>
+                {updatingActivityStatus && isCurrent ? (
+                  <ActivityIndicator size="small" color="#16a34a" />
+                ) : isCurrent ? (
+                  <Ionicons name="checkmark-circle" size={20} color="#16a34a" />
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </ModalSheet>
     </SafeAreaView>
