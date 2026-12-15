@@ -15,6 +15,7 @@ import {
   Image,
   Platform,
   StatusBar,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -519,41 +520,6 @@ export default function SalesScreen() {
           data={accessibleSales}
           keyExtractor={(item) => item.ulid}
           contentContainerStyle={styles.listContent}
-          ListHeaderComponent={
-            <View style={styles.listHeaderComponent}>
-              {permissions.canViewFinancials(user) && (
-                <View style={styles.summaryGrid}>
-                  <View style={styles.summaryTile}>
-                    <MetricTile
-                      label={t('GROSS SALES')}
-                      value={`₹${salesSummary.gross.toFixed(0)}`}
-                      iconName="trending-up"
-                      iconColor={colors.slate700}
-                      iconBg={colors.slate100}
-                    />
-                  </View>
-                  <View style={styles.summaryTile}>
-                    <MetricTile
-                      label={t('DEDUCTIONS')}
-                      value={`-₹${salesSummary.deductions.toFixed(0)}`}
-                      iconName="tag-outline"
-                      iconColor={colors.dangerText}
-                      iconBg={colors.dangerSurface}
-                    />
-                  </View>
-                  <View style={styles.summaryTile}>
-                    <MetricTile
-                      label={t('NET REALIZED')}
-                      value={`₹${salesSummary.net.toFixed(0)}`}
-                      iconName="cash-multiple"
-                      iconColor={colors.successText}
-                      iconBg={colors.successSurface}
-                    />
-                  </View>
-                </View>
-              )}
-            </View>
-          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -615,9 +581,6 @@ export default function SalesScreen() {
                       <Text style={styles.cardDateText}>{dateStr}</Text>
                     </View>
                   </View>
-                  <View style={styles.saleIdBadge}>
-                    <Text style={styles.saleIdText}>#SALE-{item.id}</Text>
-                  </View>
                 </View>
 
                 {/* Badges Row */}
@@ -630,12 +593,6 @@ export default function SalesScreen() {
                     label={item.farm?.name || t('Farm')}
                     variant="neutral"
                   />
-                  {item.has_grades ? (
-                    <StatusBadge
-                      label={`${t('Graded')} (${item.grades?.length || 0})`}
-                      variant="warning"
-                    />
-                  ) : null}
                 </View>
 
                 {/* Quantity & Rate Grid */}
@@ -654,21 +611,6 @@ export default function SalesScreen() {
                     </Text>
                   </View>
                 </View>
-
-                {/* Deductions if any */}
-                {item.charges && item.charges.length > 0 && permissions.canViewFinancials(user) ? (
-                  <View style={styles.chargesWrapper}>
-                    {item.charges.map((c, idx) => (
-                      <View key={c.id || idx} style={styles.chargeBadge}>
-                        <Ionicons name="remove-circle-outline" size={12} color={colors.danger} />
-                        <Text style={styles.chargeBadgeText}>
-                          {c.charge_name}: -₹{c.value}
-                          {c.type === 'percentage' ? '%' : ''}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
 
                 {/* Attached Bill / Slip */}
                 {item.bill_photo_url ? (
@@ -748,7 +690,10 @@ export default function SalesScreen() {
         visible={saleModalVisible}
         onRequestClose={() => setSaleModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
@@ -826,6 +771,8 @@ export default function SalesScreen() {
             <ScrollView
               contentContainerStyle={styles.modalScroll}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets={true}
             >
               {/* STEP 1: Basic Details */}
               {formStep === 1 && (
@@ -1453,7 +1400,7 @@ export default function SalesScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Attachment Full-Screen Preview Modal */}
@@ -1482,7 +1429,10 @@ export default function SalesScreen() {
         visible={addBuyerModalVisible}
         onRequestClose={() => setAddBuyerModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
@@ -1497,7 +1447,12 @@ export default function SalesScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              contentContainerStyle={styles.modalScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets={true}
+            >
               <ModernInput
                 label={t('Buyer / Trader Name')}
                 required
@@ -1566,7 +1521,7 @@ export default function SalesScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Confirm Delete Bottom Sheet Modal */}
@@ -1780,6 +1735,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
     paddingBottom: 130,
   },
   emptyContainer: {

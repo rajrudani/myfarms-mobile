@@ -82,16 +82,6 @@ export function SearchableSelect<T = string | number>({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
 
-  // Focus search input when opened in modal mode
-  useEffect(() => {
-    if (isOpen) {
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 250);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen]);
-
   // Filter items based on search query
   const filteredItems = useMemo(() => {
     if (!searchQuery.trim()) return items;
@@ -457,7 +447,7 @@ export function SearchableSelect<T = string | number>({
           onRequestClose={handleClose}
         >
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.modalBackdrop}
           >
             <TouchableOpacity
