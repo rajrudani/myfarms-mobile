@@ -9,7 +9,6 @@ import {
   StyleProp,
   ViewStyle,
   Modal,
-  KeyboardAvoidingView,
   Platform,
   useWindowDimensions,
 } from 'react-native';
@@ -17,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography, shadows } from '../../theme/tokens';
 import { touchTargetHitSlop } from '../../utils/responsive';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 export interface SearchableSelectItem<T = string | number> {
   value: T;
@@ -165,8 +165,12 @@ export function SearchableSelect<T = string | number>({
     onMultiSelect(updated);
   };
 
+  const keyboardHeight = useKeyboardHeight();
   const bottomPadding = Math.max(insets.bottom, 16);
-  const modalListMaxHeight = Math.min(windowHeight * 0.55, 420);
+  const availableHeight = Math.max(240, windowHeight - keyboardHeight - insets.top - 16);
+  const modalListMaxHeight = keyboardHeight > 0
+    ? Math.max(120, availableHeight - 180)
+    : Math.min(windowHeight * 0.55, 420);
 
   // Render Item Helper
   const renderItemRow = (item: SearchableSelectItem<T>) => {
@@ -446,9 +450,11 @@ export function SearchableSelect<T = string | number>({
           animationType="slide"
           onRequestClose={handleClose}
         >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.modalBackdrop}
+          <View
+            style={[
+              styles.modalBackdrop,
+              keyboardHeight > 0 && { paddingBottom: keyboardHeight },
+            ]}
           >
             <TouchableOpacity
               style={styles.modalBackdropDismiss}
@@ -456,7 +462,7 @@ export function SearchableSelect<T = string | number>({
               onPress={handleClose}
             />
 
-            <View style={[styles.modalSheet, { paddingBottom: bottomPadding }]}>
+            <View style={[styles.modalSheet, { paddingBottom: keyboardHeight > 0 ? 12 : bottomPadding }]}>
               {/* Handle Bar */}
               <View style={styles.sheetHandle} />
 
@@ -567,7 +573,7 @@ export function SearchableSelect<T = string | number>({
                 </TouchableOpacity>
               ) : null}
             </View>
-          </KeyboardAvoidingView>
+          </View>
         </Modal>
       )}
 

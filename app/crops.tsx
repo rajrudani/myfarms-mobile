@@ -24,7 +24,7 @@ import { Crop } from '../src/types';
 import { extractErrorMessage, getBaseUrl } from '../src/api/client';
 import { takePhoto, pickImage, uploadMedia } from '../src/utils/media';
 import { useTranslation } from '../src/i18n/I18nContext';
-import { ModernInput, EmptyState } from '../src/components/ui';
+import { ModernInput, EmptyState, KeyboardModalOverlay } from '../src/components/ui';
 
 const getAbsoluteImageUrl = (urlPath?: string | null) => {
   if (!urlPath) return undefined;
@@ -391,7 +391,7 @@ export default function CropsScreen() {
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingCrop ? 'Edit Crop' : 'Add Crop'}</Text>
@@ -400,7 +400,7 @@ export default function CropsScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll}>
+            <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <Text style={styles.inputLabel}>{t('Crop Image')}</Text>
               <View style={styles.imagePickerCard}>
                 {uploadingImage ? (
@@ -540,7 +540,7 @@ export default function CropsScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
     </SafeAreaView>
   );

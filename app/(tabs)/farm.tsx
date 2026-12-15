@@ -651,7 +651,6 @@ export default function FarmsScreen() {
         title={t('Add New Farm')}
         maxHeight="82%"
       >
-        <ScrollView showsVerticalScrollIndicator={false}>
           <ModernInput
             label={t('Farm Name')}
             required
@@ -713,7 +712,6 @@ export default function FarmsScreen() {
               )}
             </TouchableOpacity>
           </View>
-        </ScrollView>
       </ModalSheet>
 
       {/* View & Manage Detail Modal */}
@@ -723,7 +721,6 @@ export default function FarmsScreen() {
         title={isEditing ? t('Manage Farm') : t('Farm Details')}
         maxHeight="85%"
       >
-        <ScrollView showsVerticalScrollIndicator={false}>
           {isEditing ? (
             <View>
               <ModernInput
@@ -858,7 +855,6 @@ export default function FarmsScreen() {
               </View>
             </View>
           )}
-        </ScrollView>
       </ModalSheet>
     </SafeAreaView>
   );

@@ -5,16 +5,16 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Platform,
-  KeyboardAvoidingView,
   ScrollView,
   StyleProp,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, shadows, typography } from '../../theme/tokens';
 import { useResponsive, touchTargetHitSlop } from '../../utils/responsive';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 export interface ModalSheetProps {
   visible: boolean;
@@ -42,9 +42,15 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
   dismissable = true,
 }) => {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { isTablet, modalMaxWidth } = useResponsive();
+  const keyboardHeight = useKeyboardHeight();
 
   const bottomPadding = Math.max(insets.bottom, 16);
+  const effectiveMaxHeight =
+    keyboardHeight > 0
+      ? Math.max(220, windowHeight - keyboardHeight - insets.top - 16)
+      : (maxHeight as any);
 
   return (
     <Modal
@@ -53,9 +59,11 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.backdrop}
+      <View
+        style={[
+          styles.backdrop,
+          keyboardHeight > 0 && { paddingBottom: keyboardHeight },
+        ]}
       >
         <TouchableOpacity
           style={styles.backdropDismiss}
@@ -66,9 +74,9 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
         <View
           style={[
             styles.sheetContainer,
-            { maxHeight: maxHeight as any },
+            { maxHeight: effectiveMaxHeight, flexShrink: 1 },
             isTablet && { maxWidth: modalMaxWidth as number, alignSelf: 'center', width: '100%' },
-            { paddingBottom: bottomPadding },
+            { paddingBottom: keyboardHeight > 0 ? 12 : bottomPadding },
           ]}
         >
           {/* Top Pill Handle Indicator */}
@@ -95,6 +103,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
           {/* Body Content */}
           {scrollable ? (
             <ScrollView
+              style={{ flexShrink: 1 }}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
@@ -108,7 +117,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
           {/* Optional Footer (Sticky Buttons) */}
           {footer ? <View style={styles.footerRow}>{footer}</View> : null}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 };

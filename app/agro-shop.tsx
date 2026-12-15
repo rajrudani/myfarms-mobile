@@ -26,7 +26,7 @@ import { useAuth } from '../src/hooks/useAuth';
 import { permissions } from '../src/utils/permissions';
 import { AttachmentPicker } from '../src/components/AttachmentPicker';
 import { colors, spacing, radius, typography, shadows } from '../src/theme/tokens';
-import { BentoCard, MetricTile, StatusBadge, QuickChipGroup, SearchFilterBar, SearchableSelect, ModernDatePicker, ModernInput, EmptyState, ConfirmModal, ModalSheet } from '../src/components/ui';
+import { BentoCard, MetricTile, StatusBadge, QuickChipGroup, SearchFilterBar, SearchableSelect, ModernDatePicker, ModernInput, EmptyState, ConfirmModal, ModalSheet, KeyboardModalOverlay } from '../src/components/ui';
 import { useToast } from '../src/context/ToastContext';
 import { useTranslation } from '../src/i18n/I18nContext';
 import { useResponsive } from '../src/utils/responsive';
@@ -1372,7 +1372,7 @@ export default function AgroShopScreen() {
           setEditingShop(null);
         }}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
@@ -1481,7 +1481,7 @@ export default function AgroShopScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Record Purchase Modal */}
@@ -1491,7 +1491,7 @@ export default function AgroShopScreen() {
         visible={purchaseModalVisible}
         onRequestClose={() => setPurchaseModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
@@ -1512,6 +1512,7 @@ export default function AgroShopScreen() {
             <ScrollView
               contentContainerStyle={styles.modalScroll}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               <ModernDatePicker
                 label="Purchase Date"
@@ -1713,7 +1714,7 @@ export default function AgroShopScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Record Payment Modal */}
@@ -1723,7 +1724,7 @@ export default function AgroShopScreen() {
         visible={paymentModalVisible}
         onRequestClose={() => setPaymentModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
@@ -1744,6 +1745,7 @@ export default function AgroShopScreen() {
             <ScrollView
               contentContainerStyle={styles.modalScroll}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               {/* Linked Purchase Selector */}
               <SearchableSelect
@@ -1825,7 +1827,7 @@ export default function AgroShopScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Attachment Full-Screen Preview Modal */}

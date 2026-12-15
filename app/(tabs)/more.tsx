@@ -19,7 +19,7 @@ import { authApi } from '../../src/api/auth';
 import { supportApi } from '../../src/api/support';
 import { extractErrorMessage } from '../../src/api/client';
 import { router } from 'expo-router';
-import { BentoCard, StatusBadge, QuickChipGroup, ChipOption } from '../../src/components/ui';
+import { BentoCard, StatusBadge, QuickChipGroup, ChipOption, KeyboardModalOverlay } from '../../src/components/ui';
 import { useTranslation } from '../../src/i18n/I18nContext';
 import { colors, spacing, radius, typography, shadows } from '../../src/theme/tokens';
 
@@ -381,7 +381,7 @@ export default function MoreScreen() {
         transparent
         onRequestClose={() => setProfileModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             {/* Header */}
             <View style={styles.modalHeader}>
@@ -522,7 +522,7 @@ export default function MoreScreen() {
               )}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
 
       {/* Support & Feedback Modal */}
@@ -532,7 +532,7 @@ export default function MoreScreen() {
         transparent
         onRequestClose={() => setFeedbackModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             {/* Header */}
             <View style={styles.modalHeader}>
@@ -548,7 +548,7 @@ export default function MoreScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false}>
+            <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <View style={styles.formContainer}>
                 <Text style={styles.inputLabel}>{t('Category') || 'Category'} *</Text>
                 <QuickChipGroup
@@ -597,7 +597,7 @@ export default function MoreScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
     </SafeAreaView>
   );

@@ -11,3 +11,4 @@ export * from './SearchableSelect';
 export * from './ModernDatePicker';
 export * from './EmptyState';
 export * from './ConfirmModal';
+export * from './KeyboardModalOverlay';

@@ -23,7 +23,7 @@ import { mastersApi } from '../src/api/masters';
 import { Buyer } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { useTranslation } from '../src/i18n/I18nContext';
-import { ModernInput, EmptyState } from '../src/components/ui';
+import { ModernInput, EmptyState, KeyboardModalOverlay } from '../src/components/ui';
 
 export default function BuyersScreen() {
   const { t } = useTranslation();
@@ -321,7 +321,7 @@ export default function BuyersScreen() {
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingBuyer ? t('Edit Buyer') : t('Add Buyer')}</Text>
@@ -330,7 +330,7 @@ export default function BuyersScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll}>
+            <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <ModernInput
                 label={t('Buyer Name')}
                 required
@@ -387,7 +387,7 @@ export default function BuyersScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
     </SafeAreaView>
   );

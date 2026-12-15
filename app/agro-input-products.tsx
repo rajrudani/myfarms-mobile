@@ -22,7 +22,7 @@ import { mastersApi } from '../src/api/masters';
 import { AgroInputProduct } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { useTranslation } from '../src/i18n/I18nContext';
-import { ModernInput, EmptyState } from '../src/components/ui';
+import { ModernInput, EmptyState, KeyboardModalOverlay } from '../src/components/ui';
 
 export default function AgroInputProductsScreen() {
   const { t } = useTranslation();
@@ -362,7 +362,7 @@ export default function AgroInputProductsScreen() {
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingProduct ? t('Edit Product') : t('Add Product')}</Text>
@@ -371,7 +371,7 @@ export default function AgroInputProductsScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll}>
+            <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <Text style={styles.inputLabel}>{t('Product Type')}*</Text>
               <View style={styles.pickerContainer}>
                 {['FERTILIZER', 'PESTICIDE', 'SEED', 'EQUIPMENT', 'OTHER'].map((tVal) => (
@@ -440,7 +440,7 @@ export default function AgroInputProductsScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
     </SafeAreaView>
   );

@@ -22,7 +22,7 @@ import { mastersApi } from '../src/api/masters';
 import { FarmActivityMaster } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { colors, radius, spacing, shadows } from '../src/theme/tokens';
-import { BentoCard, StatusBadge, SearchFilterBar, ModernInput, EmptyState } from '../src/components/ui';
+import { BentoCard, StatusBadge, SearchFilterBar, ModernInput, EmptyState, KeyboardModalOverlay } from '../src/components/ui';
 import { useTranslation } from '../src/i18n/I18nContext';
 
 export default function ActivitiesScreen() {
@@ -294,7 +294,7 @@ export default function ActivitiesScreen() {
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardModalOverlay style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
@@ -308,6 +308,7 @@ export default function ActivitiesScreen() {
             <ScrollView
               contentContainerStyle={styles.modalScroll}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               <ModernInput
                 label={t('Activity Name (English)')}
@@ -360,7 +361,7 @@ export default function ActivitiesScreen() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardModalOverlay>
       </Modal>
     </SafeAreaView>
   );
