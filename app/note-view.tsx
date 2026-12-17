@@ -23,6 +23,7 @@ import { notesApi } from '../src/api/notes';
 import { NoteReminder, NoteReminderStatus } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { AttachmentPicker } from '../src/components/AttachmentPicker';
+import { NoteFormModal, NoteFormPayload } from '../src/components/NoteFormModal';
 import { colors, radius, spacing, typography } from '../src/theme/tokens';
 import { ModernDatePicker, ModernInput, ConfirmModal } from '../src/components/ui';
 import { useToast } from '../src/context/ToastContext';
@@ -472,132 +473,30 @@ export default function NoteViewScreen() {
         </View>
       </Modal>
 
-      {/* Edit Note Modal */}
-      <Modal
+      {/* Edit Note Modal (shared with Create Note) */}
+      <NoteFormModal
         visible={editModalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setEditModalVisible(false)}
-      >
-        <View style={styles.editModalOverlay}>
-          <View style={styles.editModalCard}>
-            <View style={styles.editModalHead}>
-              <Text style={styles.editModalTitle}>
-                {editNotifyEnabled ? t('Edit Reminder') : t('Edit Note')}
-              </Text>
-              <TouchableOpacity onPress={() => setEditModalVisible(false)} style={styles.editModalClose}>
-                <Ionicons name="close" size={20} color="#64748b" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView contentContainerStyle={styles.editModalScroll} showsVerticalScrollIndicator={false}>
-              <ModernInput
-                label={t('Title')}
-                required
-                value={editTitle}
-                onChangeText={setEditTitle}
-                placeholder={t('e.g. Check irrigation valves')}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              <ModernInput
-                label={t('Details & Instructions')}
-                value={editDetails}
-                onChangeText={setEditDetails}
-                placeholder={t('Write observations, notes or instructions...')}
-                multiline
-                numberOfLines={4}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              {/* Reminder Switch */}
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchLabel}>{t('Enable Reminder')}</Text>
-                  <Text style={styles.switchSub}>{t('Schedule date for task alert')}</Text>
-                </View>
-                <Switch
-                  value={editNotifyEnabled}
-                  onValueChange={setEditNotifyEnabled}
-                  trackColor={{ false: '#cbd5e1', true: '#86efac' }}
-                  thumbColor={editNotifyEnabled ? colors.primary : '#f8fafc'}
-                />
-              </View>
-
-              {editNotifyEnabled && (
-                <View style={styles.notifyBlock}>
-                  <ModernDatePicker
-                    label={t('Notify At')}
-                    required
-                    value={editNotifyAt}
-                    onChange={setEditNotifyAt}
-                  />
-                </View>
-              )}
-
-              {/* Status Picker */}
-              <Text style={styles.inputLabel}>{t('Status')}</Text>
-              <View style={styles.statusChipsRow}>
-                {(['active', 'completed', 'overdue', 'inactive'] as NoteReminderStatus[]).map((st) => (
-                  <TouchableOpacity
-                    key={st}
-                    style={[
-                      styles.statusChip,
-                      editStatus === st && styles.statusChipActive,
-                    ]}
-                    onPress={() => setEditStatus(st)}
-                  >
-                    <Text
-                      style={[
-                        styles.statusChipText,
-                        editStatus === st && styles.statusChipActiveText,
-                      ]}
-                    >
-                      {t(st.toUpperCase())}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Attachment Picker */}
-              <View style={{ marginTop: 12 }}>
-                <AttachmentPicker
-                  label={t('Attachment (Photo / Document)')}
-                  category="note-reminders"
-                  currentPath={editAttachmentPath}
-                  currentUrl={editAttachmentUrl}
-                  onAttachmentChange={(path, url) => {
-                    setEditAttachmentPath(path);
-                    setEditAttachmentUrl(url);
-                  }}
-                />
-              </View>
-
-              {/* Modal Buttons */}
-              <View style={styles.modalButtons}>
-                <TouchableOpacity
-                  style={styles.modalCancelBtn}
-                  onPress={() => setEditModalVisible(false)}
-                >
-                  <Text style={styles.modalCancelText}>{t('Cancel')}</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.modalSaveBtn}
-                  onPress={handleSaveEdit}
-                  disabled={saving}
-                >
-                  {saving ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <Text style={styles.modalSaveText}>{t('Update')}</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setEditModalVisible(false)}
+        initialNote={note}
+        onSubmit={async (payload: NoteFormPayload) => {
+          if (!note) return;
+          try {
+            const updated = await notesApi.update(note.ulid || note.id, {
+              title: payload.title,
+              details: payload.details,
+              notify_enabled: payload.notify_enabled,
+              notify_at: payload.notify_at,
+              attachment_path: payload.attachment_path,
+            });
+            setNote(updated);
+            setEditModalVisible(false);
+            showToast(t('Note updated successfully!'), 'success');
+          } catch (error) {
+            console.error('Failed to update note:', error);
+            showToast(extractErrorMessage(error, t('Failed to update note.')), 'error');
+          }
+        }}
+      />
 
       <ConfirmModal
         visible={deleteConfirmVisible}

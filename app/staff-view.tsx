@@ -84,6 +84,24 @@ export default function StaffViewScreen() {
   const [allStaff, setAllStaff] = useState<StaffMember[]>([]);
   const [savingPayment, setSavingPayment] = useState(false);
 
+  useEffect(() => {
+    if (paymentModalVisible) {
+      if (!payMethod) setPayMethod('cash');
+      if (payGivenBy === null && user && allStaff.length > 0) {
+        const selfStaff = allStaff.find(
+          (s) =>
+            ((s as any).user_id?.toString() === user.id?.toString() ||
+              s.id?.toString() === user.id?.toString() ||
+              s.name === user.name) &&
+            s.roles.some((r) => r.value === 'Owner' || r.value === 'Manager')
+        );
+        if (selfStaff) {
+          setPayGivenBy(selfStaff.id);
+        }
+      }
+    }
+  }, [paymentModalVisible, allStaff, user]);
+
   // Collapsible danger zone state
   const [showDangerZone, setShowDangerZone] = useState(false);
 
@@ -231,6 +249,10 @@ export default function StaffViewScreen() {
     if (!staff) return;
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
       showToast('Please enter a valid amount.', 'warning');
+      return;
+    }
+    if (!payGivenBy) {
+      showToast(t('Given By is required.'), 'warning');
       return;
     }
 
@@ -1076,51 +1098,67 @@ export default function StaffViewScreen() {
             containerStyle={{ marginBottom: 12 }}
           />
 
-          <ModernInput
-            label={t('Amount')}
-            required
-            placeholder="0.00"
-            keyboardType="decimal-pad"
-            value={amount}
-            onChangeText={setAmount}
-            prefix={<Text style={{ color: '#059669', fontWeight: '700', marginRight: 4 }}>₹</Text>}
-            containerStyle={{ marginBottom: 12 }}
-          />
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+            <View style={{ flex: 1 }}>
+              <ModernInput
+                label={t('Amount')}
+                required
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                value={amount}
+                onChangeText={setAmount}
+                prefix={<Text style={{ color: '#059669', fontWeight: '700', marginRight: 4 }}>₹</Text>}
+                containerStyle={{ marginBottom: 0 }}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <SearchableSelect
+                label={t('Payment Method')}
+                required
+                placeholder={t('Select')}
+                searchPlaceholder={t('Search payment methods...')}
+                items={PAYMENT_METHOD_OPTIONS.map((m) => ({
+                  value: m.value,
+                  label: t(m.label),
+                  icon: 'card-outline',
+                }))}
+                value={payMethod || 'cash'}
+                onSelect={(val) => setPayMethod((val as string) || 'cash')}
+                containerStyle={{ marginBottom: 0 }}
+              />
+            </View>
+          </View>
 
-          <Text style={[styles.inputLabel, { marginBottom: 8 }]}>
-            {t('Payment Method')} <Text style={{ color: '#dc2626' }}>*</Text>
-          </Text>
-          <QuickChipGroup
-            options={PAYMENT_METHOD_OPTIONS}
-            selectedValue={payMethod}
-            onSelect={(val) => setPayMethod(val)}
-            size="sm"
-          />
-
-          <SearchableSelect
-            label={`${t('Authorized Given By')} *`}
-            placeholder={t('Select Owner or Manager')}
-            searchPlaceholder={t('Search managers...')}
-            items={allStaff
-              .filter((s) => s.roles.some((r) => r.value === 'Owner' || r.value === 'Manager'))
-              .map((s) => ({
-                value: s.id,
-                label: s.name,
-                sublabel: s.roles.map((r) => r.label || r.value).join(', '),
-                icon: 'person-circle-outline',
-              }))}
-            value={payGivenBy}
-            onSelect={setPayGivenBy}
-            containerStyle={{ marginTop: 12, marginBottom: 12 }}
-            emptyMessage={t('No managers found')}
-          />
-
-          <ModernDatePicker
-            label={t('Payment Date')}
-            value={payDate}
-            onChange={setPayDate}
-            containerStyle={{ marginBottom: 12 }}
-          />
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+            <View style={{ flex: 1 }}>
+              <ModernDatePicker
+                label={t('Payment Date')}
+                value={payDate}
+                onChange={setPayDate}
+                containerStyle={{ marginBottom: 0 }}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <SearchableSelect
+                label={t('Given by')}
+                required
+                placeholder={t('Select')}
+                searchPlaceholder={t('Search managers...')}
+                items={allStaff
+                  .filter((s) => s.roles.some((r) => r.value === 'Owner' || r.value === 'Manager'))
+                  .map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    sublabel: s.roles.map((r) => r.label || r.value).join(', '),
+                    icon: 'person-circle-outline',
+                  }))}
+                value={payGivenBy}
+                onSelect={setPayGivenBy}
+                containerStyle={{ marginBottom: 0 }}
+                emptyMessage={t('No managers found')}
+              />
+            </View>
+          </View>
 
           <ModernInput
             label={t('Notes')}

@@ -34,6 +34,7 @@ import { ExpenseFormModal, ExpenseFormSubmitPayload } from '../src/components/Ex
 import { PWA_EXPENSE_CATEGORIES } from '../src/constants/expenseOptions';
 import { colors, radius, spacing, shadows } from '../src/theme/tokens';
 import { useTranslation } from '../src/i18n/I18nContext';
+import { useToast } from '../src/context/ToastContext';
 
 const sanitizeNumericInput = (text: string, allowDecimal = true) => {
   if (!text) return '';
@@ -424,6 +425,7 @@ export default function FarmHubScreen() {
   const { farm_id, farm_ulid } = useLocalSearchParams();
   const farmIdentifier = (farm_ulid as string) || (farm_id as string);
   const { t } = useTranslation();
+  const { showToast } = useToast();
 
   const [farm, setFarm] = useState<Farm | null>(null);
   const [cycles, setCycles] = useState<CropCycle[]>([]);
@@ -435,7 +437,7 @@ export default function FarmHubScreen() {
 
   // Tab Search & Filter States
   const [cycleSearchQuery, setCycleSearchQuery] = useState('');
-  const [cycleStatusFilter, setCycleStatusFilter] = useState<'all' | 'active' | 'harvested'>('all');
+  const [cycleStatusFilter, setCycleStatusFilter] = useState<'all' | 'active' | 'harvested'>('active');
   const [activityStatusFilter, setActivityStatusFilter] = useState<'all' | 'scheduled' | 'in_progress' | 'completed' | 'cancelled'>('all');
   const [activityFilterCycleId, setActivityFilterCycleId] = useState<string>('');
   const [activityFilterMasterId, setActivityFilterMasterId] = useState<string>('');
@@ -1088,7 +1090,7 @@ export default function FarmHubScreen() {
       };
 
       await cropCyclesApi.create(newCycle);
-      Alert.alert(t('Success'), t('Crop cycle added successfully.'));
+      showToast(t('Crop cycle added successfully.'), 'success');
       setSelectedCropId('');
       setCropType('');
       setAllocatedArea('');
@@ -1956,7 +1958,7 @@ export default function FarmHubScreen() {
             ) : (() => {
               const filtered = (activities || []).filter(act => {
                 if (activityStatusFilter !== 'all' && act.status !== activityStatusFilter) return false;
-                if (activityFilterCycleId && act.crop_cycle_id?.toString() !== activityFilterCycleId && act.crop_cycle?.ulid !== activityFilterCycleId) return false;
+                if (activityFilterCycleId && act.crop_cycle_id?.toString() !== activityFilterCycleId && act.crop_cycle?.id?.toString() !== activityFilterCycleId && act.crop_cycle?.ulid !== activityFilterCycleId) return false;
                 if (activityFilterMasterId) {
                   const mId = (act.farm_activity_master_id || act.farm_activity_master?.id)?.toString();
                   if (mId !== activityFilterMasterId) return false;
@@ -2315,7 +2317,7 @@ export default function FarmHubScreen() {
                 const isPaid = item.payment_status?.toLowerCase() === 'completed' || item.payment_status?.toLowerCase() === 'paid';
                 if (expenseStatusFilter === 'completed' && !isPaid) return false;
                 if (expenseStatusFilter === 'open' && isPaid) return false;
-                if (expenseFilterCycleId && item.crop_cycle_id?.toString() !== expenseFilterCycleId && item.crop_cycle?.ulid !== expenseFilterCycleId) return false;
+                if (expenseFilterCycleId && item.crop_cycle_id?.toString() !== expenseFilterCycleId && item.crop_cycle?.id?.toString() !== expenseFilterCycleId && item.crop_cycle?.ulid !== expenseFilterCycleId) return false;
                 if (expenseFilterCategory && item.expense_category !== expenseFilterCategory) return false;
                 if (expenseFilterDateFrom && item.date && item.date.split('T')[0] < expenseFilterDateFrom) return false;
                 if (expenseFilterDateTo && item.date && item.date.split('T')[0] > expenseFilterDateTo) return false;
@@ -3623,7 +3625,7 @@ export default function FarmHubScreen() {
                 placeholder={t('All Crop Cycles')}
                 searchPlaceholder={t('Search crop cycles...')}
                 items={cycles.map(c => ({
-                  value: (c.ulid || c.id!).toString(),
+                  value: (c.id || c.ulid!).toString(),
                   label: `${c.crop_name || c.crop_type || 'Crop'}${c.season_name ? ` (${c.season_name})` : ''}`,
                   icon: 'leaf-outline',
                 }))}
@@ -3717,7 +3719,7 @@ export default function FarmHubScreen() {
                 placeholder={t('All Crop Cycles')}
                 searchPlaceholder={t('Search crop cycles...')}
                 items={cycles.map(c => ({
-                  value: (c.ulid || c.id!).toString(),
+                  value: (c.id || c.ulid!).toString(),
                   label: `${c.crop_name || c.crop_type || 'Crop'}${c.season_name ? ` (${c.season_name})` : ''}`,
                   icon: 'leaf-outline',
                 }))}

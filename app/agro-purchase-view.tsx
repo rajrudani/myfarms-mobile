@@ -12,6 +12,7 @@ import {
   Image,
   StatusBar,
   Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -294,7 +295,35 @@ export default function AgroPurchaseViewScreen() {
         {/* Bill Photo */}
         {purchase.bill_photo_url ? (
           <BentoCard variant="elevated" style={styles.card}>
-            <Text style={styles.sectionTitle}>{t('Bill Photo')}</Text>
+            <View style={[styles.rowBetween, { marginBottom: spacing.sm }]}>
+              <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>{t('Bill Photo')}</Text>
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: radius.pill,
+                  backgroundColor: colors.primarySurface,
+                  borderWidth: 1,
+                  borderColor: colors.primaryBorder,
+                }}
+                onPress={() => {
+                  if (purchase.bill_photo_url) {
+                    Linking.openURL(purchase.bill_photo_url).catch(() => {
+                      Alert.alert(t('Error'), t('Unable to open bill document.'));
+                    });
+                  }
+                }}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="download-outline" size={14} color={colors.primary} />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+                  {t('Download')}
+                </Text>
+              </TouchableOpacity>
+            </View>
             <TouchableOpacity onPress={() => setPreviewUrl(purchase.bill_photo_url || null)} activeOpacity={0.85}>
               <Image source={{ uri: purchase.bill_photo_url }} style={styles.billImage} resizeMode="cover" />
             </TouchableOpacity>

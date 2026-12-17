@@ -39,10 +39,9 @@ const sanitizeNumericInput = (text: string) => {
 
 const AREA_UNITS = ['ACRE', 'HECTARE', 'BIGHAS', 'GUNTHAS'];
 
-const STAFF_ROLE_CHIP_OPTIONS: ChipOption<'Worker' | 'Manager' | 'Supervisor' | 'Consultant'>[] = [
+const STAFF_ROLE_CHIP_OPTIONS: ChipOption<'Worker' | 'Manager' | 'Consultant'>[] = [
   { label: 'Worker', value: 'Worker' },
   { label: 'Manager', value: 'Manager' },
-  { label: 'Supervisor', value: 'Supervisor' },
   { label: 'Consultant', value: 'Consultant' },
 ];
 
@@ -74,7 +73,7 @@ const isTodayDate = (dateStr?: string | null) => {
 const getStaffRoleStyle = (roles: any, t?: (k: string) => string) => {
   let roleStr = 'worker';
   if (Array.isArray(roles) && roles.length > 0) {
-    roleStr = typeof roles[0] === 'object' ? (roles[0].name || 'worker') : roles[0];
+    roleStr = typeof roles[0] === 'object' ? (roles[0].value || roles[0].name || roles[0].label || 'worker') : roles[0];
   } else if (typeof roles === 'string') {
     roleStr = roles;
   }
@@ -181,7 +180,7 @@ export default function FarmViewScreen() {
 
   // Create Staff Form State
   const [newStaffName, setNewStaffName] = useState('');
-  const [newStaffRole, setNewStaffRole] = useState<'Worker' | 'Manager' | 'Supervisor' | 'Consultant'>('Worker');
+  const [newStaffRole, setNewStaffRole] = useState<'Worker' | 'Manager' | 'Consultant'>('Worker');
   const [newStaffFamilyHeadId, setNewStaffFamilyHeadId] = useState<number | null>(null);
   const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffUsername, setNewStaffUsername] = useState('');
@@ -1498,7 +1497,7 @@ export default function FarmViewScreen() {
                   }))}
                   selectedValue={newStaffRole}
                   onSelect={(val) => {
-                    const roleVal = val as 'Worker' | 'Manager' | 'Supervisor' | 'Consultant';
+                    const roleVal = val as 'Worker' | 'Manager' | 'Consultant';
                     setNewStaffRole(roleVal);
                     if (roleVal !== 'Worker') {
                       setNewStaffFamilyHeadId(null);

@@ -15,7 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { agroShopsApi } from '../src/api/agroShops';
-import { AgroShopPayment } from '../src/types';
+import { AgroShopPayment, AgroShopPurchase } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { useAuth } from '../src/hooks/useAuth';
 import { permissions } from '../src/utils/permissions';
@@ -29,6 +29,7 @@ import {
   ModernInput,
   ConfirmModal,
   KeyboardModalOverlay,
+  ModalSheet,
 } from '../src/components/ui';
 import { colors, radius, spacing } from '../src/theme/tokens';
 import { PWA_PAYMENT_METHOD_OPTIONS } from '../src/constants/expenseOptions';
@@ -47,7 +48,12 @@ export default function AgroPaymentViewScreen() {
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 0);
 
   const [payment, setPayment] = useState<AgroShopPayment | null>(null);
+  const [purchases, setPurchases] = useState<AgroShopPurchase[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Attach Purchase Modal state
+  const [attachModalVisible, setAttachModalVisible] = useState(false);
+  const [attaching, setAttaching] = useState(false);
 
   // Edit modal state (aligned with PWA ViewAgroShopPayment.php)
   const [editVisible, setEditVisible] = useState(false);
@@ -55,6 +61,7 @@ export default function AgroPaymentViewScreen() {
   const [payDate, setPayDate] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
+  const [payPurchaseId, setPayPurchaseId] = useState<string>('');
   const [payNotes, setPayNotes] = useState('');
 
   // Delete confirm
@@ -68,7 +75,11 @@ export default function AgroPaymentViewScreen() {
     }
     setLoading(true);
     try {
-      const paymentsList = await agroShopsApi.getPayments(shop_id);
+      const [paymentsList, purchasesList] = await Promise.all([
+        agroShopsApi.getPayments(shop_id),
+        agroShopsApi.getPurchases(shop_id).catch(() => []),
+      ]);
+      setPurchases(purchasesList);
       const found = paymentsList.find(
         (p) =>
           (payment_ulid && p.ulid === payment_ulid) ||
@@ -91,8 +102,29 @@ export default function AgroPaymentViewScreen() {
     setPayDate(payment.date ? payment.date.split('T')[0] : new Date().toISOString().split('T')[0]);
     setPayAmount(payment.amount?.toString() || '');
     setPayMethod(payment.payment_method || 'cash');
+    setPayPurchaseId(payment.agro_shop_purchase_id?.toString() || '');
     setPayNotes(payment.notes || '');
     setEditVisible(true);
+  };
+
+  const handleAttachPurchase = async (purchaseId: string | number | null) => {
+    if (!payment) return;
+    setAttaching(true);
+    try {
+      const updated = await agroShopsApi.updatePayment(payment.ulid || payment.id, {
+        agro_shop_purchase_id: purchaseId || null,
+      });
+      setPayment(updated);
+      setAttachModalVisible(false);
+      showToast(
+        purchaseId ? t('Purchase attached to payment.') : t('Purchase unlinked from payment.'),
+        { type: 'success' }
+      );
+    } catch (err) {
+      Alert.alert(t('Error'), extractErrorMessage(err, t('Failed to update linked purchase.')));
+    } finally {
+      setAttaching(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -108,6 +140,7 @@ export default function AgroPaymentViewScreen() {
         date: payDate,
         amount: amt,
         payment_method: payMethod || 'cash',
+        agro_shop_purchase_id: payPurchaseId || null,
         notes: payNotes.trim() || undefined,
       });
       setPayment(updated);
@@ -201,6 +234,102 @@ export default function AgroPaymentViewScreen() {
           </View>
         </BentoCard>
 
+        {/* Linked Purchase Card (PWA ViewAgroShopPayment parity) */}
+        {(() => {
+          const linkedPurchase = payment.agro_shop_purchase_id
+            ? purchases.find((p) => p.id?.toString() === payment.agro_shop_purchase_id?.toString())
+            : null;
+          return (
+            <BentoCard variant="elevated" style={styles.card}>
+              <View style={[styles.rowBetween, { marginBottom: spacing.sm }]}>
+                <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>{t('Linked Purchase')}</Text>
+                {permissions.canManageCommercials(user) && (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {linkedPurchase && (
+                      <TouchableOpacity
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: radius.pill,
+                          backgroundColor: colors.dangerSurface,
+                        }}
+                        onPress={() => handleAttachPurchase(null)}
+                        disabled={attaching}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.danger }}>
+                          {t('Unlink')}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: radius.pill,
+                        backgroundColor: colors.primarySurface,
+                        borderWidth: 1,
+                        borderColor: colors.primaryBorder,
+                      }}
+                      onPress={() => setAttachModalVisible(true)}
+                    >
+                      <Ionicons name="link-outline" size={13} color={colors.primary} />
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+                        {linkedPurchase ? t('Change') : t('Attach Purchase')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+
+              {linkedPurchase ? (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/agro-purchase-view',
+                      params: {
+                        shop_id: shop_id || '',
+                        purchase_ulid: linkedPurchase.ulid || '',
+                        purchase_id: linkedPurchase.id?.toString() || '',
+                        shop_name: shop_name || '',
+                      },
+                    })
+                  }
+                  style={{
+                    backgroundColor: colors.slate50,
+                    borderRadius: radius.md,
+                    padding: spacing.sm,
+                    borderWidth: 1,
+                    borderColor: colors.slate200,
+                  }}
+                >
+                  <View style={styles.rowBetween}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.slate800 }}>
+                      {linkedPurchase.date ? linkedPurchase.date.split('T')[0] : '-'}
+                    </Text>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.slate900 }}>
+                      ₹{Number(linkedPurchase.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </Text>
+                  </View>
+                  <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                    <Text style={{ fontSize: 12, color: colors.slate500 }}>
+                      {t('Balance Due')}: ₹{Number(linkedPurchase.balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={15} color={colors.slate400} />
+                  </View>
+                </TouchableOpacity>
+              ) : (
+                <Text style={{ fontSize: 13, color: colors.slate500 }}>
+                  {t('Not attached to any purchase.')}
+                </Text>
+              )}
+            </BentoCard>
+          );
+        })()}
+
         {payment.notes ? (
           <BentoCard variant="elevated" style={styles.card}>
             <Text style={styles.sectionTitle}>{t('Notes')}</Text>
@@ -225,6 +354,53 @@ export default function AgroPaymentViewScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Attach Purchase ModalSheet */}
+      <ModalSheet
+        visible={attachModalVisible}
+        onClose={() => !attaching && setAttachModalVisible(false)}
+        title={t('Attach Purchase')}
+        maxHeight="75%"
+      >
+        <View style={{ gap: 8, paddingBottom: 24 }}>
+          {purchases.length === 0 ? (
+            <Text style={{ fontSize: 13, color: colors.slate500, textAlign: 'center', paddingVertical: 20 }}>
+              {t('No purchases recorded for this shop.')}
+            </Text>
+          ) : (
+            purchases.map((pur) => {
+              const isLinked = payment.agro_shop_purchase_id?.toString() === pur.id?.toString();
+              return (
+                <TouchableOpacity
+                  key={pur.ulid || pur.id}
+                  disabled={attaching}
+                  onPress={() => handleAttachPurchase(pur.id)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: spacing.md,
+                    borderRadius: radius.md,
+                    borderWidth: 1,
+                    borderColor: isLinked ? colors.primary : colors.slate200,
+                    backgroundColor: isLinked ? colors.primarySurface : colors.white,
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: colors.slate900 }}>
+                      {pur.date ? pur.date.split('T')[0] : '-'} • ₹{Number(pur.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.slate500, marginTop: 2 }}>
+                      {t('Balance Due')}: ₹{Number(pur.balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </Text>
+                  </View>
+                  {isLinked && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </View>
+      </ModalSheet>
 
       {/* Edit Payment Modal */}
       <Modal visible={editVisible} animationType="slide" transparent onRequestClose={() => setEditVisible(false)}>
@@ -271,6 +447,23 @@ export default function AgroPaymentViewScreen() {
                 }))}
                 value={payMethod}
                 onSelect={(val) => setPayMethod((val as string) || 'cash')}
+                containerStyle={{ marginTop: spacing.sm }}
+              />
+
+              <SearchableSelect
+                label={t('Linked Purchase (Optional)')}
+                allowClear
+                clearLabel={t('None')}
+                placeholder={t('Attach Purchase')}
+                searchPlaceholder={t('Search purchases...')}
+                items={purchases.map((pur) => ({
+                  value: pur.id.toString(),
+                  label: `${pur.date ? pur.date.split('T')[0] : '-'} • ₹${Number(pur.total_amount || 0).toFixed(2)}`,
+                  sublabel: `${t('Balance Due')}: ₹${Number(pur.balance || 0).toFixed(2)}`,
+                  icon: 'cart-outline',
+                }))}
+                value={payPurchaseId || null}
+                onSelect={(val) => setPayPurchaseId((val as string) || '')}
                 containerStyle={{ marginTop: spacing.sm }}
               />
 

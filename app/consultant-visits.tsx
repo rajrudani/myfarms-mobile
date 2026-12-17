@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { consultantVisitsApi } from '../src/api/consultantVisits';
 import { farmsApi } from '../src/api/farms';
 import { staffApi } from '../src/api/staff';
@@ -26,12 +26,14 @@ import { cropCyclesApi } from '../src/api/cropCycles';
 import { ConsultantVisit, Farm, StaffMember, CropCycle } from '../src/types';
 import { extractErrorMessage } from '../src/api/client';
 import { AttachmentPicker } from '../src/components/AttachmentPicker';
-import { BentoCard, MetricTile, StatusBadge, QuickChipGroup, SearchFilterBar, SearchableSelect, ModernDatePicker, ModernInput, EmptyState, ConfirmModal, ModalSheet, KeyboardModalOverlay } from '../src/components/ui';
+import { ConsultantVisitFormModal } from '../src/components/ConsultantVisitFormModal';
+import { BentoCard, StatusBadge, QuickChipGroup, SearchFilterBar, SearchableSelect, ModernDatePicker, ModernInput, EmptyState, ConfirmModal, ModalSheet, KeyboardModalOverlay } from '../src/components/ui';
 import { useToast } from '../src/context/ToastContext';
 import { useTranslation } from '../src/i18n/I18nContext';
 import { colors, spacing, radius, typography, shadows } from '../src/theme/tokens';
 
 export default function ConsultantVisitsScreen() {
+  const { edit_ulid } = useLocalSearchParams<{ edit_ulid?: string }>();
   const { t } = useTranslation();
   const { showToast } = useToast();
   const insets = useSafeAreaInsets();
@@ -121,6 +123,12 @@ export default function ConsultantVisitsScreen() {
     fetchVisits(true);
   }, [fetchVisits]);
 
+  useFocusEffect(
+    useCallback(() => {
+      fetchVisits(false);
+    }, [fetchVisits])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchVisits(false);
@@ -129,14 +137,6 @@ export default function ConsultantVisitsScreen() {
   // Open create modal
   const handleOpenCreateModal = () => {
     setEditingVisit(null);
-    setFarmId(farms[0]?.id?.toString() || '');
-    setConsultantId(consultants[0]?.id?.toString() || '');
-    setVisitDate(new Date().toISOString().split('T')[0]);
-    setNotes('');
-    setIsActive(true);
-    setSelectedCycleIds([]);
-    setAttachmentFilePath(null);
-    setAttachmentFileUrl(null);
     setModalVisible(true);
   };
 
@@ -283,7 +283,19 @@ export default function ConsultantVisitsScreen() {
     }
 
     return (
-      <BentoCard variant="elevated" style={styles.card}>
+      <BentoCard
+        variant="elevated"
+        style={styles.card}
+        onPress={() =>
+          router.push({
+            pathname: '/consultant-visit-view',
+            params: {
+              visit_ulid: item.ulid || '',
+              visit_id: item.id?.toString() || '',
+            },
+          })
+        }
+      >
         {/* Top: Date & Status */}
         <View style={styles.cardTopRow}>
           <View style={styles.dateRow}>
@@ -291,7 +303,10 @@ export default function ConsultantVisitsScreen() {
             <Text style={styles.visitDateText}>{formattedDate}</Text>
           </View>
           <TouchableOpacity
-            onPress={() => handleToggleActive(item)}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              handleToggleActive(item);
+            }}
             activeOpacity={0.7}
           >
             <StatusBadge
@@ -313,6 +328,7 @@ export default function ConsultantVisitsScreen() {
             </Text>
             <Text style={styles.consultantSubtext}>{t('Field Advisory & Health Inspection')}</Text>
           </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
         </View>
 
         {/* Tags Row */}
@@ -335,14 +351,16 @@ export default function ConsultantVisitsScreen() {
           ))}
         </View>
 
-        {/* Prescription / Notes Details */}
+        {/* Prescription / Notes Details (2 lines max) */}
         {item.notes ? (
           <View style={styles.prescriptionBox}>
             <View style={styles.prescriptionHeader}>
               <Ionicons name="medkit-outline" size={13} color={colors.primaryDark} />
               <Text style={styles.prescriptionLabel}>{t('ADVISORY & PRESCRIPTION')}</Text>
             </View>
-            <Text style={styles.notesText}>{item.notes}</Text>
+            <Text style={styles.notesText} numberOfLines={2} ellipsizeMode="tail">
+              {item.notes}
+            </Text>
           </View>
         ) : (
           <View style={styles.noNotesBox}>
@@ -354,7 +372,10 @@ export default function ConsultantVisitsScreen() {
         {item.attachment_file_url ? (
           <TouchableOpacity
             style={styles.attachmentBadge}
-            onPress={() => setPreviewModalUrl(item.attachment_file_url || null)}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              setPreviewModalUrl(item.attachment_file_url || null);
+            }}
             activeOpacity={0.7}
           >
             <Ionicons name="document-attach-outline" size={14} color={colors.primary} />
@@ -362,27 +383,6 @@ export default function ConsultantVisitsScreen() {
             <Ionicons name="arrow-forward" size={12} color={colors.primary} />
           </TouchableOpacity>
         ) : null}
-
-        {/* Card Actions */}
-        <View style={styles.cardActions}>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => handleOpenEditModal(item)}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="pencil-outline" size={14} color={colors.slate700} />
-            <Text style={styles.actionBtnText}>{t('Edit')}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.deleteBtn]}
-            onPress={() => handleDeleteVisit(item)}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="trash-outline" size={14} color={colors.danger} />
-            <Text style={styles.deleteBtnText}>{t('Delete')}</Text>
-          </TouchableOpacity>
-        </View>
       </BentoCard>
     );
   };
@@ -437,39 +437,6 @@ export default function ConsultantVisitsScreen() {
           keyExtractor={(item) => item.ulid}
           renderItem={renderVisitItem}
           contentContainerStyle={styles.listContainer}
-          ListHeaderComponent={
-            <View style={styles.listHeaderComponent}>
-              <View style={styles.summaryGrid}>
-                <View style={styles.summaryTile}>
-                  <MetricTile
-                    label={t('TOTAL VISITS')}
-                    value={visitStats.total}
-                    iconName="clipboard-text-outline"
-                    iconColor={colors.slate700}
-                    iconBg={colors.slate100}
-                  />
-                </View>
-                <View style={styles.summaryTile}>
-                  <MetricTile
-                    label={t('ACTIVE ADVISORY')}
-                    value={visitStats.active}
-                    iconName="pulse"
-                    iconColor={colors.successText}
-                    iconBg={colors.successSurface}
-                  />
-                </View>
-                <View style={styles.summaryTile}>
-                  <MetricTile
-                    label={t('PRESCRIPTIONS')}
-                    value={visitStats.withPrescription}
-                    iconName="file-document-outline"
-                    iconColor={colors.purpleText}
-                    iconBg={colors.purpleSurface}
-                  />
-                </View>
-              </View>
-            </View>
-          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -519,156 +486,30 @@ export default function ConsultantVisitsScreen() {
       </TouchableOpacity>
 
       {/* Create / Edit Modal */}
-      <Modal
-        animationType="slide"
-        transparent={true}
+      <ConsultantVisitFormModal
         visible={modalVisible}
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <KeyboardModalOverlay style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalKicker}>{t('FIELD INSPECTION')}</Text>
-                <Text style={styles.modalTitle}>
-                  {editingVisit ? t('Edit Advisory Visit') : t('Record Consultant Visit')}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseBtn}
-                onPress={() => setModalVisible(false)}
-              >
-                <Ionicons name="close" size={20} color={colors.slate600} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              contentContainerStyle={styles.modalScroll}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {/* Farm Selector */}
-              <SearchableSelect
-                label={t('Select Farm')}
-                required
-                placeholder={t('Select farm')}
-                searchPlaceholder={t('Search farms...')}
-                items={farms.map((f) => ({
-                  value: f.id?.toString() || '',
-                  label: f.name,
-                  sublabel: f.area ? `${f.area} ${f.area_unit}` : undefined,
-                  icon: 'business-outline',
-                }))}
-                value={farmId}
-                onSelect={(val) => setFarmId(val as string)}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              {/* Consultant Selector */}
-              <SearchableSelect
-                label={t('Select Consultant / Agronomist')}
-                required
-                placeholder={t('Select consultant')}
-                searchPlaceholder={t('Search consultants...')}
-                items={consultants.map((c) => ({
-                  value: c.id.toString(),
-                  label: c.name,
-                  sublabel: c.email || undefined,
-                  icon: 'medkit-outline',
-                }))}
-                value={consultantId}
-                onSelect={(val) => setConsultantId(val as string)}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              {/* Visit Date */}
-              <ModernDatePicker
-                label={t('Visit Date')}
-                required
-                value={visitDate}
-                onChange={setVisitDate}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              <ModernInput
-                label={t('Prescriptions & Recommendations')}
-                placeholder={t('Write observations, pest diagnosis, dosage recommendations, schedule...')}
-                multiline
-                numberOfLines={4}
-                value={notes}
-                onChangeText={setNotes}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              {/* Active Switch */}
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchLabel}>{t('Active Recommendation Status')}</Text>
-                  <Text style={styles.switchSubLabel}>
-                    {t('Keep active until agronomist actions are completed')}
-                  </Text>
-                </View>
-                <Switch
-                  value={isActive}
-                  onValueChange={setIsActive}
-                  trackColor={{ false: colors.slate300, true: colors.primaryLight }}
-                  thumbColor={isActive ? colors.primary : colors.slate100}
-                />
-              </View>
-
-              {/* Crop Cycles Selection (Link Cycles) */}
-              <SearchableSelect<string | number>
-                multiple
-                label={t('Link Related Crop Cycles (Optional)')}
-                placeholder={t('Select crop cycles')}
-                searchPlaceholder={t('Search cycles...')}
-                items={cropCycles.map((cycle) => ({
-                  value: cycle.id || '',
-                  label: `${cycle.season_name ? `${cycle.season_name} • ` : ''}${cycle.crop_name || t('Crop')}`,
-                  sublabel: cycle.farm?.name,
-                  icon: 'leaf-outline',
-                }))}
-                selectedValues={selectedCycleIds}
-                onMultiSelect={(vals) => setSelectedCycleIds(vals)}
-                containerStyle={{ marginBottom: spacing.md }}
-              />
-
-              <View style={{ marginTop: spacing.md }}>
-                <AttachmentPicker
-                  label={t('Visit Report Photo / Recommendation Slip')}
-                  category="consultant-visit-recommendations"
-                  currentPath={attachmentFilePath}
-                  currentUrl={attachmentFileUrl}
-                  onAttachmentChange={(p, u) => {
-                    setAttachmentFilePath(p);
-                    setAttachmentFileUrl(u);
-                  }}
-                />
-              </View>
-
-              {/* Action Buttons */}
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={[styles.modalBtn, styles.cancelBtn]}
-                  onPress={() => setModalVisible(false)}
-                >
-                  <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modalBtn, styles.saveBtn]}
-                  onPress={handleSaveVisit}
-                >
-                  <Ionicons name="checkmark-circle-outline" size={18} color={colors.white} />
-                  <Text style={styles.saveBtnText}>
-                    {editingVisit ? 'Update Visit' : 'Save Visit'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardModalOverlay>
-      </Modal>
+        onClose={() => setModalVisible(false)}
+        farms={farms}
+        consultants={consultants}
+        cropCycles={cropCycles}
+        initialVisit={editingVisit}
+        onSubmit={async (payload) => {
+          try {
+            if (editingVisit) {
+              await consultantVisitsApi.update(editingVisit.ulid || editingVisit.id, payload);
+              showToast('Consultant visit updated successfully.', 'success');
+            } else {
+              await consultantVisitsApi.create(payload);
+              showToast('Consultant visit recorded successfully.', 'success');
+            }
+            setModalVisible(false);
+            fetchVisits(false);
+          } catch (error) {
+            console.error('Error saving visit:', error);
+            showToast(extractErrorMessage(error, 'Failed to save consultant visit.'), 'error');
+          }
+        }}
+      />
 
       {/* Attachment Full-Screen Preview Modal */}
       <Modal visible={Boolean(previewModalUrl)} transparent animationType="fade">

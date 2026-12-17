@@ -561,32 +561,85 @@ export default function AgroShopScreen() {
 
     const renderSummaryMetrics = () => {
       if (!permissions.canViewFinancials(user)) return null;
+      const summaryCards = [
+        {
+          key: 'purchases',
+          label: t('PURCHASES'),
+          sublabel: t('Total billed amount'),
+          value: summary.total_purchase,
+          icon: 'cart-outline' as const,
+          iconColor: colors.slate700,
+          iconBg: colors.slate100,
+          valueColor: colors.slate900,
+          accentColor: colors.slate300,
+        },
+        {
+          key: 'paid',
+          label: t('PAID'),
+          sublabel: t('Total payments settled'),
+          value: summary.total_paid,
+          icon: 'checkmark-circle-outline' as const,
+          iconColor: colors.successText,
+          iconBg: colors.successSurface,
+          valueColor: colors.successText,
+          accentColor: colors.successBorder,
+        },
+        {
+          key: 'balance',
+          label: t('BALANCE DUE'),
+          sublabel: summary.balance > 0 ? t('Pending payable amount') : t('All dues settled'),
+          value: summary.balance,
+          icon: 'alert-circle-outline' as const,
+          iconColor: summary.balance > 0 ? colors.dangerText : colors.slate600,
+          iconBg: summary.balance > 0 ? colors.dangerSurface : colors.slate100,
+          valueColor: summary.balance > 0 ? colors.dangerText : colors.slate700,
+          accentColor: summary.balance > 0 ? '#fecaca' : colors.slate200,
+        },
+      ];
+
       return (
-        <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
-          <MetricTile
-            label={t('PURCHASES')}
-            value={summary.total_purchase}
-            formatAs="currency"
-            iconName="cart-outline"
-            iconColor={colors.slate700}
-            iconBg={colors.slate100}
-          />
-          <MetricTile
-            label={t('PAID')}
-            value={summary.total_paid}
-            formatAs="currency"
-            iconName="check-circle-outline"
-            iconColor={colors.successText}
-            iconBg={colors.successSurface}
-          />
-          <MetricTile
-            label={t('BALANCE DUE')}
-            value={summary.balance}
-            formatAs="currency"
-            iconName="alert-circle-outline"
-            iconColor={summary.balance > 0 ? colors.dangerText : colors.slate600}
-            iconBg={summary.balance > 0 ? colors.dangerSurface : colors.slate100}
-          />
+        <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+          {summaryCards.map((card) => (
+            <BentoCard
+              key={card.key}
+              variant="elevated"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingVertical: spacing.md,
+                paddingHorizontal: spacing.md,
+                borderLeftWidth: 4,
+                borderLeftColor: card.accentColor,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, paddingRight: 8 }}>
+                <View
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: radius.md,
+                    backgroundColor: card.iconBg,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Ionicons name={card.icon} size={20} color={card.iconColor} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.slate500, letterSpacing: 0.5 }}>
+                    {card.label}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: colors.slate500, marginTop: 2 }} numberOfLines={1}>
+                    {card.sublabel}
+                  </Text>
+                </View>
+              </View>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: card.valueColor }}>
+                {formatCurrency(card.value || 0)}
+              </Text>
+            </BentoCard>
+          ))}
         </View>
       );
     };
@@ -607,7 +660,6 @@ export default function AgroShopScreen() {
           }
           ListHeaderComponent={
             <View style={styles.listHeaderWrapper}>
-              {renderSummaryMetrics()}
               <SearchFilterBar
                 query={searchQuery}
                 onChangeQuery={setSearchQuery}
@@ -737,22 +789,8 @@ export default function AgroShopScreen() {
                   </View>
                 ) : null}
 
-                {/* Actions & Bill link */}
                 <View style={styles.cardActionsRow}>
-                  {item.bill_photo_url ? (
-                    <TouchableOpacity
-                      style={styles.attachmentBadge}
-                      onPress={() => setPreviewModalUrl(item.bill_photo_url || null)}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="receipt-outline" size={14} color={colors.primary} />
-                      <Text style={styles.attachmentBadgeText}>{t('View Bill')}</Text>
-                      <Ionicons name="arrow-forward" size={12} color={colors.primary} />
-                    </TouchableOpacity>
-                  ) : (
-                    <View />
-                  )}
-
+                  <View />
                   <View style={styles.actionGroup}>
                     <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
                   </View>
@@ -832,36 +870,44 @@ export default function AgroShopScreen() {
                   })
                 }
               >
-                <View style={styles.paymentHeader}>
-                  <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <View style={{ flex: 1, gap: 6 }}>
                     <View style={styles.dateRow}>
-                      <Ionicons name="calendar-outline" size={13} color={colors.slate500} />
+                      <Ionicons name="calendar-outline" size={14} color={colors.slate500} />
                       <Text style={styles.paymentDate}>{dateStr}</Text>
                     </View>
-                    <View style={styles.methodTag}>
-                      <Ionicons name="card-outline" size={12} color={colors.slate600} />
-                      <Text style={styles.paymentMethod}>{methodLabel}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                      <View style={styles.methodTag}>
+                        <Ionicons name="card-outline" size={12} color={colors.primary} />
+                        <Text style={styles.paymentMethod}>{t(methodLabel)}</Text>
+                      </View>
+                      {item.agro_shop_purchase_id ? (
+                        <View style={[styles.methodTag, { backgroundColor: colors.infoSurface }]}>
+                          <Ionicons name="link-outline" size={12} color={colors.infoText} />
+                          <Text style={[styles.paymentMethod, { color: colors.infoText }]}>
+                            {t('Linked Purchase')}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
                   </View>
-                  <View style={styles.amountPill}>
-                    <Text style={styles.amountPillPrefix}>₹</Text>
-                    <Text style={styles.paymentAmount}>{item.amount}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={styles.amountPill}>
+                      <Text style={styles.amountPillPrefix}>₹</Text>
+                      <Text style={styles.paymentAmount}>
+                        {Number(item.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
                   </View>
                 </View>
 
                 {item.notes ? (
-                  <View style={styles.notesBox}>
+                  <View style={[styles.notesBox, { marginTop: 10 }]}>
                     <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.slate500} />
-                    <Text style={styles.paymentNotes}>{item.notes}</Text>
+                    <Text style={styles.paymentNotes} numberOfLines={2}>{item.notes}</Text>
                   </View>
                 ) : null}
-
-                <View style={styles.paymentFooter}>
-                  <View />
-                  <View style={styles.actionGroup}>
-                    <Ionicons name="chevron-forward" size={16} color={colors.slate400} />
-                  </View>
-                </View>
               </BentoCard>
             );
           }}
@@ -882,7 +928,6 @@ export default function AgroShopScreen() {
           />
         }
       >
-        {renderSummaryMetrics()}
         <BentoCard variant="elevated" style={styles.shopProfileCard}>
           <View style={styles.profileHeader}>
             <View style={{ flex: 1 }}>
@@ -922,14 +967,6 @@ export default function AgroShopScreen() {
               </View>
               <Text style={styles.profileValue}>{selectedShop.address || '-'}</Text>
             </View>
-
-            <View style={styles.profileRow}>
-              <View style={styles.profileKeyCol}>
-                <Ionicons name="document-text-outline" size={14} color={colors.slate500} />
-                <Text style={styles.profileKey}>{t('Notes')}</Text>
-              </View>
-              <Text style={styles.profileValue}>{selectedShop.notes || '-'}</Text>
-            </View>
           </View>
 
           {permissions.canManageCommercials(user) && (
@@ -947,6 +984,7 @@ export default function AgroShopScreen() {
             </View>
           )}
         </BentoCard>
+        {renderSummaryMetrics()}
       </ScrollView>
     );
   };
@@ -2115,6 +2153,7 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     paddingHorizontal: spacing.lg,
+    marginTop: spacing.md,
     marginBottom: spacing.xs,
   },
   tabRow: {

@@ -58,6 +58,39 @@ const MONTHS = [
   { value: 12, label: 'Dec' },
 ];
 
+// Temporary session cache for Attendance Report filters (persists across screen visits without server storage)
+let cachedAttendanceFilters: {
+  attFilterType: 'farm' | 'staff';
+  selectedFarm: string;
+  selectedWorker: string;
+  selectedMonth: number;
+  selectedYear: number;
+} | null = null;
+
+// Temporary session cache for Payment Report filters (persists across screen visits without server storage)
+let cachedPaymentFilters: {
+  selectedWorker: string;
+  includeFamily: boolean;
+  includeSettled: boolean;
+  fromDate: string;
+  toDate: string;
+} | null = null;
+
+// Temporary session cache for Activity & Expense Report filters
+let cachedActivityFilters: {
+  selectedFarm: string;
+  selectedCycle: string;
+  fromDate: string;
+  toDate: string;
+} | null = null;
+
+let cachedExpenseFilters: {
+  selectedFarm: string;
+  selectedCycle: string;
+  fromDate: string;
+  toDate: string;
+} | null = null;
+
 export default function ReportsScreen() {
   const { t } = useTranslation();
   const { containerMaxWidth, isTablet } = useResponsive();
@@ -77,9 +110,11 @@ export default function ReportsScreen() {
     }
     if (paramWorkerId) {
       setSelectedWorker(paramWorkerId);
+      if (!paramFarmId) setAttFilterType('staff');
     }
     if (paramFarmId) {
       setSelectedFarm(paramFarmId);
+      setAttFilterType('farm');
     }
   }, [paramType, paramWorkerId, paramFarmId]);
 
@@ -102,20 +137,38 @@ export default function ReportsScreen() {
   const [showExportModal, setShowExportModal] = useState(false);
 
   // Filter States
-  const [selectedFarm, setSelectedFarm] = useState<string>(paramFarmId || '');
-  const [selectedWorker, setSelectedWorker] = useState<string>(paramWorkerId || '');
+  const [attFilterType, setAttFilterType] = useState<'farm' | 'staff'>(
+    paramWorkerId && !paramFarmId
+      ? 'staff'
+      : paramFarmId
+      ? 'farm'
+      : cachedAttendanceFilters?.attFilterType || 'farm'
+  );
+  const [selectedFarm, setSelectedFarm] = useState<string>(
+    paramFarmId || (!paramWorkerId ? cachedAttendanceFilters?.selectedFarm || '' : '')
+  );
+  const [selectedWorker, setSelectedWorker] = useState<string>(
+    paramWorkerId || (!paramFarmId ? cachedAttendanceFilters?.selectedWorker || '' : '')
+  );
   const [includeFamily, setIncludeFamily] = useState<boolean>(false);
+  const [includeSettled, setIncludeSettled] = useState<boolean>(false);
   const [selectedCycle, setSelectedCycle] = useState<string>('');
-  const [selectedMonth, setSelectedMonth] = useState<number>(defaultMonth);
-  const [selectedYear, setSelectedYear] = useState<number>(defaultYear);
+  const [selectedMonth, setSelectedMonth] = useState<number>(
+    cachedAttendanceFilters?.selectedMonth || defaultMonth
+  );
+  const [selectedYear, setSelectedYear] = useState<number>(
+    cachedAttendanceFilters?.selectedYear || defaultYear
+  );
   const [fromDate, setFromDate] = useState<string>(defaultFromDate);
   const [toDate, setToDate] = useState<string>(defaultToDate);
 
   // Draft filter states for Filter Modal Sheet
   const [showFilterModal, setShowFilterModal] = useState<boolean>(false);
+  const [draftAttFilterType, setDraftAttFilterType] = useState<'farm' | 'staff'>('farm');
   const [draftFarm, setDraftFarm] = useState<string>('');
   const [draftWorker, setDraftWorker] = useState<string>('');
   const [draftIncludeFamily, setDraftIncludeFamily] = useState<boolean>(false);
+  const [draftIncludeSettled, setDraftIncludeSettled] = useState<boolean>(false);
   const [draftCycle, setDraftCycle] = useState<string>('');
   const [draftMonth, setDraftMonth] = useState<number>(defaultMonth);
   const [draftYear, setDraftYear] = useState<number>(defaultYear);
@@ -127,21 +180,25 @@ export default function ReportsScreen() {
     rows: AttendanceReportRow[];
     summary: { present: number; half_day: number; absent: number; total_attendance: number };
   } | null>(null);
+  const [attMatrixPage, setAttMatrixPage] = useState<number>(1);
 
   const [paymentData, setPaymentData] = useState<{
     rows: PaymentReportRow[];
     summary: { total_amount: number };
   } | null>(null);
+  const [paymentListPage, setPaymentListPage] = useState<number>(1);
 
   const [activityData, setActivityData] = useState<{
     rows: ActivityReportRow[];
     summary: { total: number; completed: number; open: number };
   } | null>(null);
+  const [activityListPage, setActivityListPage] = useState<number>(1);
 
   const [expenseData, setExpenseData] = useState<{
     rows: ExpenseReportRow[];
     summary: { total_spend: number; entries_count: number; completed_amount: number };
   } | null>(null);
+  const [expenseListPage, setExpenseListPage] = useState<number>(1);
 
   // Resolved display names for chips and summary card
   const selectedFarmName = useMemo(() => {
@@ -192,7 +249,8 @@ export default function ReportsScreen() {
 
     if (activeReport === 'attendance') {
       const isDefault =
-        (selectedFarm === defaultFarmId || selectedFarm === '') &&
+        attFilterType === 'farm' &&
+        selectedFarm === '' &&
         selectedWorker === '' &&
         selectedMonth === defaultMonth &&
         selectedYear === defaultYear;
@@ -200,15 +258,16 @@ export default function ReportsScreen() {
     }
     if (activeReport === 'payment') {
       const isDefault =
-        selectedWorker === defaultWorkerId &&
+        selectedWorker === '' &&
         !includeFamily &&
-        fromDate === defaultFromDate &&
-        toDate === defaultToDate;
+        !includeSettled &&
+        fromDate === '' &&
+        toDate === '';
       return !isDefault;
     }
     if (activeReport === 'activity' || activeReport === 'expense') {
       const isDefault =
-        selectedFarm === defaultFarmId &&
+        selectedFarm === '' &&
         !selectedCycle &&
         fromDate === defaultFromDate &&
         toDate === defaultToDate;
@@ -217,10 +276,12 @@ export default function ReportsScreen() {
     return false;
   }, [
     activeReport,
+    attFilterType,
     selectedFarm,
     selectedWorker,
     selectedCycle,
     includeFamily,
+    includeSettled,
     selectedMonth,
     selectedYear,
     fromDate,
@@ -243,9 +304,11 @@ export default function ReportsScreen() {
 
   // Open modal populated with current active filter states
   const openFiltersModal = () => {
+    setDraftAttFilterType(attFilterType);
     setDraftFarm(selectedFarm);
     setDraftWorker(selectedWorker);
     setDraftIncludeFamily(includeFamily);
+    setDraftIncludeSettled(includeSettled);
     setDraftCycle(selectedCycle);
     setDraftMonth(selectedMonth);
     setDraftYear(selectedYear);
@@ -255,7 +318,12 @@ export default function ReportsScreen() {
   };
 
   // Quick Preset Helper for draft date filters inside modal
-  const applyDraftDatePreset = (preset: 'month' | '30days' | 'quarter') => {
+  const applyDraftDatePreset = (preset: 'all' | 'month' | '30days' | 'quarter') => {
+    if (preset === 'all') {
+      setDraftFromDate('');
+      setDraftToDate('');
+      return;
+    }
     const today = new Date();
     const to = today.toISOString().split('T')[0];
     let from = '';
@@ -281,11 +349,57 @@ export default function ReportsScreen() {
     farmVal = selectedFarm,
     workerVal = selectedWorker,
     monthVal = selectedMonth,
-    yearVal = selectedYear
+    yearVal = selectedYear,
+    farmsOverride?: { id: number | string; name: string }[]
   ) => {
-    if (!farmVal && !workerVal) return;
     setReportLoading(true);
     try {
+      if (!farmVal && !workerVal) {
+        const allFarms = farmsOverride || filtersData?.farms || [];
+        if (allFarms.length === 0) {
+          setAttendanceData({
+            rows: [],
+            summary: { present: 0, half_day: 0, absent: 0, total_attendance: 0 },
+          });
+          setAttMatrixPage(1);
+          return;
+        }
+        const results = await Promise.all(
+          allFarms.map((f) =>
+            reportsApi.getAttendanceReport({
+              farm_id: f.id,
+              month: monthVal,
+              year: yearVal,
+            })
+          )
+        );
+        const seenIds = new Set<string | number>();
+        const mergedRows: AttendanceReportRow[] = [];
+        let present = 0;
+        let half_day = 0;
+        let absent = 0;
+        let total_attendance = 0;
+        results.forEach((res) => {
+          (res.rows || []).forEach((r) => {
+            if (!seenIds.has(r.id)) {
+              seenIds.add(r.id);
+              mergedRows.push(r);
+            }
+          });
+          present += res.summary?.present || 0;
+          half_day += res.summary?.half_day || 0;
+          absent += res.summary?.absent || 0;
+          total_attendance += res.summary?.total_attendance || 0;
+        });
+        mergedRows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setAttendanceData({
+          rows: mergedRows,
+          summary: { present, half_day, absent, total_attendance },
+        });
+        setAttMatrixPage(1);
+        return;
+      }
+
       const data = await reportsApi.getAttendanceReport({
         farm_id: farmVal,
         farm_staff_id: workerVal,
@@ -293,6 +407,7 @@ export default function ReportsScreen() {
         year: yearVal,
       });
       setAttendanceData(data);
+      setAttMatrixPage(1);
     } catch (error) {
       console.error(error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to fetch attendance report.')));
@@ -301,12 +416,109 @@ export default function ReportsScreen() {
     }
   };
 
+  // Compute PWA-style Attendance Matrix (dates, grouped staff rows, pagination)
+  const attendanceMatrix = useMemo(() => {
+    const MATRIX_PAGE_SIZE = 7;
+    const rows = attendanceData?.rows || [];
+    const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
+    const dates: { dayNum: string; weekdayLetter: string; dateKey: string }[] = [];
+    const weekdayLetters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(selectedYear, selectedMonth - 1, d);
+      const mm = String(selectedMonth).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      dates.push({
+        dayNum: dd,
+        weekdayLetter: weekdayLetters[dt.getDay()],
+        dateKey: `${selectedYear}-${mm}-${dd}`,
+      });
+    }
+
+    const staffMap = new Map<
+      string,
+      {
+        name: string;
+        present: number;
+        halfDay: number;
+        absent: number;
+        cells: Record<string, string>;
+      }
+    >();
+    const farmNamesSet = new Set<string>();
+
+    rows.forEach((row) => {
+      const name = row.staff_name || 'Unknown';
+      if (row.farm_name && row.farm_name !== 'Unknown') {
+        farmNamesSet.add(row.farm_name);
+      }
+      if (!staffMap.has(name)) {
+        staffMap.set(name, {
+          name,
+          present: 0,
+          halfDay: 0,
+          absent: 0,
+          cells: {},
+        });
+      }
+      const entry = staffMap.get(name)!;
+      const status = (row.status || '').toUpperCase();
+      if (row.date && row.date !== '-') {
+        entry.cells[row.date] = status;
+      }
+      if (status === 'PRESENT') entry.present += 1;
+      else if (status === 'HALF_DAY') entry.halfDay += 1;
+      else if (status === 'ABSENT') entry.absent += 1;
+    });
+
+    const allRows = Array.from(staffMap.values())
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((entry) => {
+        const parts = entry.name.trim().split(/\s+/);
+        const initials =
+          parts.length >= 2
+            ? `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase()
+            : entry.name.slice(0, 2).toUpperCase();
+        const score = entry.present + entry.halfDay * 0.5;
+        return {
+          name: entry.name,
+          initials,
+          summary: `${entry.present}P · ${entry.halfDay}H · ${entry.absent}A`,
+          score: Number.isInteger(score) ? score.toString() : score.toFixed(1),
+          cells: entry.cells,
+        };
+      });
+
+    const totalRows = allRows.length;
+    const totalPages = Math.max(Math.ceil(totalRows / MATRIX_PAGE_SIZE), 1);
+    const currentPage = Math.min(Math.max(attMatrixPage, 1), totalPages);
+    const visibleRows = allRows.slice(
+      (currentPage - 1) * MATRIX_PAGE_SIZE,
+      currentPage * MATRIX_PAGE_SIZE
+    );
+
+    const monthObj = MONTHS.find((m) => m.value === selectedMonth);
+    const rangeLabel = `${monthObj ? t(monthObj.label) : selectedMonth} ${selectedYear}`;
+
+    return {
+      dates,
+      visibleRows,
+      totalRows,
+      totalPages,
+      currentPage,
+      rangeLabel,
+      assignedFarmsLabel:
+        farmNamesSet.size > 0 ? Array.from(farmNamesSet).join(', ') : t('All Farms'),
+    };
+  }, [attendanceData, selectedMonth, selectedYear, attMatrixPage, t]);
+
   // Run/Fetch Payment Report
   const fetchPaymentReport = async (
     workerVal = selectedWorker,
     fromVal = fromDate,
     toVal = toDate,
-    familyVal = includeFamily
+    familyVal = includeFamily,
+    settledVal = includeSettled
   ) => {
     if (!workerVal) return;
     setReportLoading(true);
@@ -314,10 +526,12 @@ export default function ReportsScreen() {
       const data = await reportsApi.getPaymentReport({
         farm_staff_id: workerVal,
         include_family: familyVal,
+        include_settled: settledVal,
         from_date: fromVal,
         to_date: toVal,
       });
       setPaymentData(data);
+      setPaymentListPage(1);
     } catch (error) {
       console.error(error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to fetch payment report.')));
@@ -325,6 +539,53 @@ export default function ReportsScreen() {
       setReportLoading(false);
     }
   };
+
+  // Compute PWA-style Payment Report metrics & 7-row paginated table
+  const paymentViewData = useMemo(() => {
+    const LIST_PAGE_SIZE = 7;
+    const rows = paymentData?.rows || [];
+    const methodCounts = new Map<string, number>();
+
+    rows.forEach((r) => {
+      const method = (r.payment_method || '').trim();
+      if (method) {
+        methodCounts.set(method, (methodCounts.get(method) || 0) + 1);
+      }
+    });
+
+    let topMethodRaw = '';
+    let topMethodMax = 0;
+    methodCounts.forEach((count, method) => {
+      if (count > topMethodMax) {
+        topMethodMax = count;
+        topMethodRaw = method;
+      }
+    });
+
+    const formatMethod = (val: string) => {
+      if (!val) return t('No data');
+      return val
+        .toLowerCase()
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    };
+
+    const totalRows = rows.length;
+    const totalPages = Math.max(Math.ceil(totalRows / LIST_PAGE_SIZE), 1);
+    const currentPage = Math.min(Math.max(paymentListPage, 1), totalPages);
+    const visibleRows = rows.slice(
+      (currentPage - 1) * LIST_PAGE_SIZE,
+      currentPage * LIST_PAGE_SIZE
+    );
+
+    return {
+      totalRows,
+      totalPages,
+      currentPage,
+      visibleRows,
+      topMethod: formatMethod(topMethodRaw),
+    };
+  }, [paymentData, paymentListPage, t]);
 
   // Run/Fetch Activity Report
   const fetchActivityReport = async (
@@ -343,6 +604,7 @@ export default function ReportsScreen() {
         to_date: toVal,
       });
       setActivityData(data);
+      setActivityListPage(1);
     } catch (error) {
       console.error(error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to fetch activity report.')));
@@ -350,6 +612,19 @@ export default function ReportsScreen() {
       setReportLoading(false);
     }
   };
+
+  const activityViewData = useMemo(() => {
+    const LIST_PAGE_SIZE = 7;
+    const rows = activityData?.rows || [];
+    const totalRows = rows.length;
+    const totalPages = Math.max(Math.ceil(totalRows / LIST_PAGE_SIZE), 1);
+    const currentPage = Math.min(Math.max(activityListPage, 1), totalPages);
+    const visibleRows = rows.slice(
+      (currentPage - 1) * LIST_PAGE_SIZE,
+      currentPage * LIST_PAGE_SIZE
+    );
+    return { totalRows, totalPages, currentPage, visibleRows };
+  }, [activityData, activityListPage]);
 
   // Run/Fetch Expense Report
   const fetchExpenseReport = async (
@@ -368,6 +643,7 @@ export default function ReportsScreen() {
         to_date: toVal,
       });
       setExpenseData(data);
+      setExpenseListPage(1);
     } catch (error) {
       console.error(error);
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to fetch expense report.')));
@@ -375,6 +651,19 @@ export default function ReportsScreen() {
       setReportLoading(false);
     }
   };
+
+  const expenseViewData = useMemo(() => {
+    const LIST_PAGE_SIZE = 7;
+    const rows = expenseData?.rows || [];
+    const totalRows = rows.length;
+    const totalPages = Math.max(Math.ceil(totalRows / LIST_PAGE_SIZE), 1);
+    const currentPage = Math.min(Math.max(expenseListPage, 1), totalPages);
+    const visibleRows = rows.slice(
+      (currentPage - 1) * LIST_PAGE_SIZE,
+      currentPage * LIST_PAGE_SIZE
+    );
+    return { totalRows, totalPages, currentPage, visibleRows };
+  }, [expenseData, expenseListPage]);
 
   // Load Filters Data & Preload active report if opening directly
   useEffect(() => {
@@ -388,27 +677,109 @@ export default function ReportsScreen() {
         const initialWorker = params.worker_id ? String(params.worker_id) : '';
 
         if (initialReport === 'attendance') {
-          const farmToUse = initialFarm || '';
-          if (farmToUse || initialWorker) {
+          if (initialWorker && !params.farm_id) {
+            setAttFilterType('staff');
+            setSelectedFarm('');
+            setSelectedWorker(initialWorker);
+            fetchAttendanceReport('', initialWorker, defaultMonth, defaultYear, data.farms);
+          } else if (params.farm_id) {
+            const farmToUse = String(params.farm_id);
+            setAttFilterType('farm');
             setSelectedFarm(farmToUse);
-            if (initialWorker) setSelectedWorker(initialWorker);
-            fetchAttendanceReport(farmToUse, initialWorker, defaultMonth, defaultYear);
+            setSelectedWorker('');
+            fetchAttendanceReport(farmToUse, '', defaultMonth, defaultYear, data.farms);
+          } else if (cachedAttendanceFilters) {
+            setAttFilterType(cachedAttendanceFilters.attFilterType);
+            setSelectedFarm(cachedAttendanceFilters.selectedFarm);
+            setSelectedWorker(cachedAttendanceFilters.selectedWorker);
+            setSelectedMonth(cachedAttendanceFilters.selectedMonth);
+            setSelectedYear(cachedAttendanceFilters.selectedYear);
+            fetchAttendanceReport(
+              cachedAttendanceFilters.selectedFarm,
+              cachedAttendanceFilters.selectedWorker,
+              cachedAttendanceFilters.selectedMonth,
+              cachedAttendanceFilters.selectedYear,
+              data.farms
+            );
+          } else {
+            setAttFilterType('farm');
+            setSelectedFarm('');
+            setSelectedWorker('');
+            fetchAttendanceReport('', '', defaultMonth, defaultYear, data.farms);
           }
         } else if (initialReport === 'payment') {
-          const workerToUse = initialWorker || data.workers?.[0]?.ulid || '';
-          if (workerToUse) {
-            setSelectedWorker(workerToUse);
-            fetchPaymentReport(workerToUse, defaultFromDate, defaultToDate, false);
+          if (initialWorker) {
+            setSelectedWorker(initialWorker);
+            setIncludeFamily(false);
+            setIncludeSettled(false);
+            setFromDate('');
+            setToDate('');
+            fetchPaymentReport(initialWorker, '', '', false, false);
+          } else if (cachedPaymentFilters) {
+            setSelectedWorker(cachedPaymentFilters.selectedWorker);
+            setIncludeFamily(cachedPaymentFilters.includeFamily);
+            setIncludeSettled(cachedPaymentFilters.includeSettled);
+            setFromDate(cachedPaymentFilters.fromDate);
+            setToDate(cachedPaymentFilters.toDate);
+            if (cachedPaymentFilters.selectedWorker) {
+              fetchPaymentReport(
+                cachedPaymentFilters.selectedWorker,
+                cachedPaymentFilters.fromDate,
+                cachedPaymentFilters.toDate,
+                cachedPaymentFilters.includeFamily,
+                cachedPaymentFilters.includeSettled
+              );
+            }
+          } else {
+            setSelectedWorker('');
+            setIncludeFamily(false);
+            setIncludeSettled(false);
+            setFromDate('');
+            setToDate('');
           }
         } else if (initialReport === 'activity') {
-          if (initialFarm) {
-            setSelectedFarm(initialFarm);
-            fetchActivityReport(initialFarm, '', defaultFromDate, defaultToDate);
+          if (params.farm_id) {
+            const farmToUse = String(params.farm_id);
+            setSelectedFarm(farmToUse);
+            fetchActivityReport(farmToUse, '', defaultFromDate, defaultToDate);
+          } else if (cachedActivityFilters) {
+            setSelectedFarm(cachedActivityFilters.selectedFarm);
+            setSelectedCycle(cachedActivityFilters.selectedCycle);
+            setFromDate(cachedActivityFilters.fromDate);
+            setToDate(cachedActivityFilters.toDate);
+            if (cachedActivityFilters.selectedFarm) {
+              fetchActivityReport(
+                cachedActivityFilters.selectedFarm,
+                cachedActivityFilters.selectedCycle,
+                cachedActivityFilters.fromDate,
+                cachedActivityFilters.toDate
+              );
+            }
+          } else {
+            setSelectedFarm('');
+            setSelectedCycle('');
           }
         } else if (initialReport === 'expense') {
-          if (initialFarm) {
-            setSelectedFarm(initialFarm);
-            fetchExpenseReport(initialFarm, '', defaultFromDate, defaultToDate);
+          if (params.farm_id) {
+            const farmToUse = String(params.farm_id);
+            setSelectedFarm(farmToUse);
+            fetchExpenseReport(farmToUse, '', defaultFromDate, defaultToDate);
+          } else if (cachedExpenseFilters) {
+            setSelectedFarm(cachedExpenseFilters.selectedFarm);
+            setSelectedCycle(cachedExpenseFilters.selectedCycle);
+            setFromDate(cachedExpenseFilters.fromDate);
+            setToDate(cachedExpenseFilters.toDate);
+            if (cachedExpenseFilters.selectedFarm) {
+              fetchExpenseReport(
+                cachedExpenseFilters.selectedFarm,
+                cachedExpenseFilters.selectedCycle,
+                cachedExpenseFilters.fromDate,
+                cachedExpenseFilters.toDate
+              );
+            }
+          } else {
+            setSelectedFarm('');
+            setSelectedCycle('');
           }
         }
       } catch (error) {
@@ -428,6 +799,7 @@ export default function ReportsScreen() {
       setSelectedFarm('');
       setSelectedWorker('');
       setIncludeFamily(false);
+      setIncludeSettled(false);
       setSelectedCycle('');
       setAttendanceData(null);
       setPaymentData(null);
@@ -444,39 +816,94 @@ export default function ReportsScreen() {
     setSelectedMonth(defaultMonth);
     setSelectedYear(defaultYear);
     setIncludeFamily(false);
+    setIncludeSettled(false);
 
     if (type === 'attendance') {
-      const farmToUse = firstFarmId || '';
-      setSelectedFarm(farmToUse);
-      setSelectedWorker('');
       setSelectedCycle('');
       setAttendanceData(null);
-      if (farmToUse) {
-        fetchAttendanceReport(farmToUse, '', defaultMonth, defaultYear);
+      if (cachedAttendanceFilters) {
+        setAttFilterType(cachedAttendanceFilters.attFilterType);
+        setSelectedFarm(cachedAttendanceFilters.selectedFarm);
+        setSelectedWorker(cachedAttendanceFilters.selectedWorker);
+        setSelectedMonth(cachedAttendanceFilters.selectedMonth);
+        setSelectedYear(cachedAttendanceFilters.selectedYear);
+        fetchAttendanceReport(
+          cachedAttendanceFilters.selectedFarm,
+          cachedAttendanceFilters.selectedWorker,
+          cachedAttendanceFilters.selectedMonth,
+          cachedAttendanceFilters.selectedYear
+        );
+      } else {
+        setAttFilterType('farm');
+        setSelectedFarm('');
+        setSelectedWorker('');
+        fetchAttendanceReport('', '', defaultMonth, defaultYear);
       }
     } else if (type === 'payment') {
       setSelectedFarm('');
       setSelectedCycle('');
-      setSelectedWorker(firstWorkerId);
       setPaymentData(null);
-      if (firstWorkerId) {
-        fetchPaymentReport(firstWorkerId, defaultFromDate, defaultToDate, false);
+      if (cachedPaymentFilters) {
+        setSelectedWorker(cachedPaymentFilters.selectedWorker);
+        setIncludeFamily(cachedPaymentFilters.includeFamily);
+        setIncludeSettled(cachedPaymentFilters.includeSettled);
+        setFromDate(cachedPaymentFilters.fromDate);
+        setToDate(cachedPaymentFilters.toDate);
+        if (cachedPaymentFilters.selectedWorker) {
+          fetchPaymentReport(
+            cachedPaymentFilters.selectedWorker,
+            cachedPaymentFilters.fromDate,
+            cachedPaymentFilters.toDate,
+            cachedPaymentFilters.includeFamily,
+            cachedPaymentFilters.includeSettled
+          );
+        }
+      } else {
+        setSelectedWorker('');
+        setIncludeFamily(false);
+        setIncludeSettled(false);
+        setFromDate('');
+        setToDate('');
       }
     } else if (type === 'activity') {
-      setSelectedFarm(firstFarmId);
       setSelectedWorker('');
-      setSelectedCycle('');
       setActivityData(null);
-      if (firstFarmId) {
-        fetchActivityReport(firstFarmId, '', defaultFromDate, defaultToDate);
+      if (cachedActivityFilters) {
+        setSelectedFarm(cachedActivityFilters.selectedFarm);
+        setSelectedCycle(cachedActivityFilters.selectedCycle);
+        setFromDate(cachedActivityFilters.fromDate);
+        setToDate(cachedActivityFilters.toDate);
+        if (cachedActivityFilters.selectedFarm) {
+          fetchActivityReport(
+            cachedActivityFilters.selectedFarm,
+            cachedActivityFilters.selectedCycle,
+            cachedActivityFilters.fromDate,
+            cachedActivityFilters.toDate
+          );
+        }
+      } else {
+        setSelectedFarm('');
+        setSelectedCycle('');
       }
     } else if (type === 'expense') {
-      setSelectedFarm(firstFarmId);
       setSelectedWorker('');
-      setSelectedCycle('');
       setExpenseData(null);
-      if (firstFarmId) {
-        fetchExpenseReport(firstFarmId, '', defaultFromDate, defaultToDate);
+      if (cachedExpenseFilters) {
+        setSelectedFarm(cachedExpenseFilters.selectedFarm);
+        setSelectedCycle(cachedExpenseFilters.selectedCycle);
+        setFromDate(cachedExpenseFilters.fromDate);
+        setToDate(cachedExpenseFilters.toDate);
+        if (cachedExpenseFilters.selectedFarm) {
+          fetchExpenseReport(
+            cachedExpenseFilters.selectedFarm,
+            cachedExpenseFilters.selectedCycle,
+            cachedExpenseFilters.fromDate,
+            cachedExpenseFilters.toDate
+          );
+        }
+      } else {
+        setSelectedFarm('');
+        setSelectedCycle('');
       }
     }
   };
@@ -491,65 +918,111 @@ export default function ReportsScreen() {
     setSelectedMonth(defaultMonth);
     setSelectedYear(defaultYear);
     setIncludeFamily(false);
+    setIncludeSettled(false);
 
     if (activeReport === 'attendance') {
-      const farmToUse = firstFarmId || '';
-      setSelectedFarm(farmToUse);
+      cachedAttendanceFilters = null;
+      setAttFilterType('farm');
+      setSelectedFarm('');
       setSelectedWorker('');
-      fetchAttendanceReport(farmToUse, '', defaultMonth, defaultYear);
+      fetchAttendanceReport('', '', defaultMonth, defaultYear);
     } else if (activeReport === 'payment') {
+      cachedPaymentFilters = null;
       setSelectedFarm('');
       setSelectedCycle('');
-      setSelectedWorker(firstWorkerId);
-      if (firstWorkerId) {
-        fetchPaymentReport(firstWorkerId, defaultFromDate, defaultToDate, false);
-      } else {
-        setPaymentData(null);
-      }
+      setSelectedWorker('');
+      setIncludeFamily(false);
+      setIncludeSettled(false);
+      setFromDate('');
+      setToDate('');
+      setPaymentData(null);
     } else if (activeReport === 'activity') {
-      setSelectedFarm(firstFarmId);
+      cachedActivityFilters = null;
+      setSelectedFarm('');
       setSelectedCycle('');
-      if (firstFarmId) {
-        fetchActivityReport(firstFarmId, '', defaultFromDate, defaultToDate);
-      }
+      setActivityData(null);
     } else if (activeReport === 'expense') {
-      setSelectedFarm(firstFarmId);
+      cachedExpenseFilters = null;
+      setSelectedFarm('');
       setSelectedCycle('');
-      if (firstFarmId) {
-        fetchExpenseReport(firstFarmId, '', defaultFromDate, defaultToDate);
-      }
+      setExpenseData(null);
     }
   };
 
   // Apply filters from modal sheet
   const handleApplyFilters = () => {
     if (activeReport === 'attendance') {
-      if (!draftFarm && !draftWorker) {
-        Alert.alert(t('Filter Required'), t('Please select a Farm or Staff member before exporting.'));
-        return;
+      if (draftAttFilterType === 'farm') {
+        cachedAttendanceFilters = {
+          attFilterType: 'farm',
+          selectedFarm: draftFarm,
+          selectedWorker: '',
+          selectedMonth: draftMonth,
+          selectedYear: draftYear,
+        };
+        setAttFilterType('farm');
+        setSelectedFarm(draftFarm);
+        setSelectedWorker('');
+        setSelectedMonth(draftMonth);
+        setSelectedYear(draftYear);
+        setShowFilterModal(false);
+        fetchAttendanceReport(draftFarm, '', draftMonth, draftYear);
+      } else {
+        if (!draftWorker) {
+          Alert.alert(t('Filter Required'), t('Please select a staff member.'));
+          return;
+        }
+        cachedAttendanceFilters = {
+          attFilterType: 'staff',
+          selectedFarm: '',
+          selectedWorker: draftWorker,
+          selectedMonth: draftMonth,
+          selectedYear: draftYear,
+        };
+        setAttFilterType('staff');
+        setSelectedFarm('');
+        setSelectedWorker(draftWorker);
+        setSelectedMonth(draftMonth);
+        setSelectedYear(draftYear);
+        setShowFilterModal(false);
+        fetchAttendanceReport('', draftWorker, draftMonth, draftYear);
       }
-      setSelectedFarm(draftFarm);
-      setSelectedWorker(draftWorker);
-      setSelectedMonth(draftMonth);
-      setSelectedYear(draftYear);
-      setShowFilterModal(false);
-      fetchAttendanceReport(draftFarm, draftWorker, draftMonth, draftYear);
     } else if (activeReport === 'payment') {
       if (!draftWorker) {
-        Alert.alert(t('Filter Required'), t('Please select a Staff member before exporting.'));
+        Alert.alert(t('Filter Required'), t('Please select a staff member.'));
         return;
       }
+      cachedPaymentFilters = {
+        selectedWorker: draftWorker,
+        includeFamily: draftIncludeFamily,
+        includeSettled: draftIncludeSettled,
+        fromDate: draftFromDate,
+        toDate: draftToDate,
+      };
       setSelectedWorker(draftWorker);
       setIncludeFamily(draftIncludeFamily);
+      setIncludeSettled(draftIncludeSettled);
       setFromDate(draftFromDate);
       setToDate(draftToDate);
       setShowFilterModal(false);
-      fetchPaymentReport(draftWorker, draftFromDate, draftToDate, draftIncludeFamily);
+      fetchPaymentReport(
+        draftWorker,
+        draftFromDate,
+        draftToDate,
+        draftIncludeFamily,
+        draftIncludeSettled
+      );
     } else if (activeReport === 'activity') {
       if (!draftFarm) {
-        Alert.alert(t('Filter Required'), t('Please select a Farm before exporting.'));
+        Alert.alert(t('Filter Required'), t('Please select a farm.'));
         return;
       }
+      cachedActivityFilters = {
+        selectedFarm: draftFarm,
+        selectedCycle: draftCycle,
+        fromDate: draftFromDate,
+        toDate: draftToDate,
+      };
       setSelectedFarm(draftFarm);
       setSelectedCycle(draftCycle);
       setFromDate(draftFromDate);
@@ -558,9 +1031,15 @@ export default function ReportsScreen() {
       fetchActivityReport(draftFarm, draftCycle, draftFromDate, draftToDate);
     } else if (activeReport === 'expense') {
       if (!draftFarm) {
-        Alert.alert(t('Filter Required'), t('Please select a Farm before exporting.'));
+        Alert.alert(t('Filter Required'), t('Please select a farm.'));
         return;
       }
+      cachedExpenseFilters = {
+        selectedFarm: draftFarm,
+        selectedCycle: draftCycle,
+        fromDate: draftFromDate,
+        toDate: draftToDate,
+      };
       setSelectedFarm(draftFarm);
       setSelectedCycle(draftCycle);
       setFromDate(draftFromDate);
@@ -588,8 +1067,8 @@ export default function ReportsScreen() {
   const handleExport = async (format: ReportExportFormat) => {
     if (!activeReport) return;
 
-    if (activeReport === 'attendance' && !selectedFarm && !selectedWorker) {
-      Alert.alert(t('Filter Required'), t('Please select a Farm or Staff member before exporting.'));
+    if (activeReport === 'attendance' && attFilterType === 'staff' && !selectedWorker) {
+      Alert.alert(t('Filter Required'), t('Please select a staff member before exporting.'));
       return;
     }
     if (activeReport === 'payment' && !selectedWorker) {
@@ -606,16 +1085,23 @@ export default function ReportsScreen() {
     setShowExportModal(false);
 
     try {
-      const params = {
-        farm_id: selectedFarm || undefined,
-        farm_staff_id: selectedWorker || undefined,
-        include_family: activeReport === 'payment' ? includeFamily : undefined,
-        crop_cycle_id: selectedCycle || undefined,
-        from_date: fromDate || undefined,
-        to_date: toDate || undefined,
-        month: selectedMonth || undefined,
-        year: selectedYear || undefined,
-      };
+      const params =
+        activeReport === 'attendance'
+          ? {
+              farm_id: attFilterType === 'farm' && selectedFarm ? selectedFarm : undefined,
+              farm_staff_id: attFilterType === 'staff' && selectedWorker ? selectedWorker : undefined,
+              month: selectedMonth || undefined,
+              year: selectedYear || undefined,
+            }
+          : {
+              farm_id: selectedFarm || undefined,
+              farm_staff_id: selectedWorker || undefined,
+              include_family: activeReport === 'payment' ? includeFamily : undefined,
+              include_settled: activeReport === 'payment' ? includeSettled : undefined,
+              crop_cycle_id: selectedCycle || undefined,
+              from_date: fromDate || undefined,
+              to_date: toDate || undefined,
+            };
 
       const titleName =
         activeReport === 'attendance'
@@ -649,27 +1135,29 @@ export default function ReportsScreen() {
           {/* Attendance Chips */}
           {activeReport === 'attendance' && (
             <>
-              <TouchableOpacity
-                style={[styles.chip, styles.chipGreen]}
-                onPress={openFiltersModal}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="business-outline" size={13} color="#0f8f64" />
-                <Text style={[styles.chipText, styles.chipTextGreen]}>
-                  {t('Farm: :name', { name: selectedFarmName || t('All Farms') })}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.chip, styles.chipGreen]}
-                onPress={openFiltersModal}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="person-outline" size={13} color="#0f8f64" />
-                <Text style={[styles.chipText, styles.chipTextGreen]}>
-                  {t('Staff: :name', { name: selectedWorkerName || t('All Staff') })}
-                </Text>
-              </TouchableOpacity>
+              {attFilterType === 'farm' ? (
+                <TouchableOpacity
+                  style={[styles.chip, styles.chipGreen]}
+                  onPress={openFiltersModal}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="business-outline" size={13} color="#0f8f64" />
+                  <Text style={[styles.chipText, styles.chipTextGreen]}>
+                    {t('By Farm: :name', { name: selectedFarmName || t('All Locations') })}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.chip, styles.chipGreen]}
+                  onPress={openFiltersModal}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="person-outline" size={13} color="#0f8f64" />
+                  <Text style={[styles.chipText, styles.chipTextGreen]}>
+                    {t('By Staff: :name', { name: selectedWorkerName || t('Select staff member') })}
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               <TouchableOpacity
                 style={[styles.chip, styles.chipGreen]}
@@ -723,6 +1211,19 @@ export default function ReportsScreen() {
                   {t('Date: :range', { range: getSelectedRangeLabel(fromDate, toDate) })}
                 </Text>
               </TouchableOpacity>
+
+              {includeSettled && (
+                <TouchableOpacity
+                  style={[styles.chip, styles.chipGreen]}
+                  onPress={openFiltersModal}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="checkmark-done-outline" size={13} color="#0f8f64" />
+                  <Text style={[styles.chipText, styles.chipTextGreen]}>
+                    {t('Settled: Included')}
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               {includeFamily && (
                 <TouchableOpacity
@@ -918,41 +1419,93 @@ export default function ReportsScreen() {
         {/* Attendance Filter Form */}
         {activeReport === 'attendance' && (
           <>
-            <SearchableSelect
-              label={t('Farm')}
-              placeholder={t('All Farms')}
-              searchPlaceholder={t('Search farms...')}
-              allowClear
-              clearLabel={t('All Farms')}
-              items={
-                filtersData?.farms.map((f) => ({
-                  value: f.id.toString(),
-                  label: f.name,
-                  icon: 'business-outline',
-                })) || []
-              }
-              value={draftFarm}
-              onSelect={(val) => setDraftFarm((val as string) || '')}
-              containerStyle={{ marginBottom: spacing.md }}
-            />
+            <View style={styles.modalSection}>
+              <Text style={styles.modalSectionLabel}>{t('Filter Type')}</Text>
+              <View style={styles.filterTypeRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.filterTypeBtn,
+                    draftAttFilterType === 'farm' && styles.filterTypeBtnActive,
+                  ]}
+                  onPress={() => setDraftAttFilterType('farm')}
+                  activeOpacity={0.75}
+                >
+                  <Ionicons
+                    name="business-outline"
+                    size={16}
+                    color={draftAttFilterType === 'farm' ? colors.white : colors.slate600}
+                  />
+                  <Text
+                    style={[
+                      styles.filterTypeBtnText,
+                      draftAttFilterType === 'farm' && styles.filterTypeBtnTextActive,
+                    ]}
+                  >
+                    {t('By Farm')}
+                  </Text>
+                </TouchableOpacity>
 
-            <SearchableSelect
-              label={t('Staff')}
-              placeholder={t('All Staff')}
-              searchPlaceholder={t('Search staff...')}
-              allowClear
-              clearLabel={t('All Staff')}
-              items={
-                filtersData?.workers.map((w) => ({
-                  value: w.ulid,
-                  label: w.name,
-                  icon: 'person-outline',
-                })) || []
-              }
-              value={draftWorker}
-              onSelect={(val) => setDraftWorker((val as string) || '')}
-              containerStyle={{ marginBottom: spacing.md }}
-            />
+                <TouchableOpacity
+                  style={[
+                    styles.filterTypeBtn,
+                    draftAttFilterType === 'staff' && styles.filterTypeBtnActive,
+                  ]}
+                  onPress={() => setDraftAttFilterType('staff')}
+                  activeOpacity={0.75}
+                >
+                  <Ionicons
+                    name="person-outline"
+                    size={16}
+                    color={draftAttFilterType === 'staff' ? colors.white : colors.slate600}
+                  />
+                  <Text
+                    style={[
+                      styles.filterTypeBtnText,
+                      draftAttFilterType === 'staff' && styles.filterTypeBtnTextActive,
+                    ]}
+                  >
+                    {t('By Staff')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {draftAttFilterType === 'farm' ? (
+              <SearchableSelect
+                label={t('Farm')}
+                placeholder={t('All Locations')}
+                searchPlaceholder={t('Search farms...')}
+                allowClear
+                clearLabel={t('All Locations')}
+                items={
+                  filtersData?.farms.map((f) => ({
+                    value: f.id.toString(),
+                    label: f.name,
+                    icon: 'business-outline',
+                  })) || []
+                }
+                value={draftFarm}
+                onSelect={(val) => setDraftFarm((val as string) || '')}
+                containerStyle={{ marginBottom: spacing.md }}
+              />
+            ) : (
+              <SearchableSelect
+                label={t('Staff Member')}
+                required
+                placeholder={t('Select staff member')}
+                searchPlaceholder={t('Search staff...')}
+                items={
+                  filtersData?.workers.map((w) => ({
+                    value: w.ulid,
+                    label: w.name,
+                    icon: 'person-outline',
+                  })) || []
+                }
+                value={draftWorker}
+                onSelect={(val) => setDraftWorker((val as string) || '')}
+                containerStyle={{ marginBottom: spacing.md }}
+              />
+            )}
 
             <View style={styles.modalSection}>
               <Text style={styles.modalSectionLabel}>{t('Month')}</Text>
@@ -982,8 +1535,9 @@ export default function ReportsScreen() {
         {activeReport === 'payment' && (
           <>
             <SearchableSelect
-              label={t('Staff') + ' *'}
-              placeholder={t('Select Staff Member')}
+              label={t('Staff Member')}
+              required
+              placeholder={t('Select staff member')}
               searchPlaceholder={t('Search staff members...')}
               items={
                 filtersData?.workers.map((w) => ({
@@ -999,6 +1553,21 @@ export default function ReportsScreen() {
 
             <View style={styles.familyToggleRow}>
               <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                <Text style={styles.familyToggleTitle}>{t('Include settled payments')}</Text>
+                <Text style={styles.familyToggleSubtitle}>
+                  {t('Show payments that have already been settled')}
+                </Text>
+              </View>
+              <Switch
+                value={draftIncludeSettled}
+                onValueChange={setDraftIncludeSettled}
+                trackColor={{ false: colors.slate200, true: colors.primarySurface }}
+                thumbColor={draftIncludeSettled ? colors.primary : colors.slate400}
+              />
+            </View>
+
+            <View style={styles.familyToggleRow}>
+              <View style={{ flex: 1, paddingRight: spacing.sm }}>
                 <Text style={styles.familyToggleTitle}>{t("Include family members' payments")}</Text>
                 <Text style={styles.familyToggleSubtitle}>
                   {t('Aggregate payments for family members')}
@@ -1010,30 +1579,6 @@ export default function ReportsScreen() {
                 trackColor={{ false: colors.slate200, true: colors.primarySurface }}
                 thumbColor={draftIncludeFamily ? colors.primary : colors.slate400}
               />
-            </View>
-
-            <View style={styles.modalSection}>
-              <Text style={styles.modalSectionLabel}>{t('Window Presets:')}</Text>
-              <View style={styles.modalPresetRow}>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('month')}
-                >
-                  <Text style={styles.modalPresetText}>{t('This Month')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('30days')}
-                >
-                  <Text style={styles.modalPresetText}>{t('Last 30 Days')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('quarter')}
-                >
-                  <Text style={styles.modalPresetText}>{t('Quarter')}</Text>
-                </TouchableOpacity>
-              </View>
             </View>
 
             <View style={styles.dateRowContainer}>
@@ -1052,6 +1597,40 @@ export default function ReportsScreen() {
                 />
               </View>
             </View>
+
+            <View style={[styles.modalSection, { marginTop: spacing.sm }]}>
+              <Text style={styles.modalSectionLabel}>{t('Window Presets:')}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.smallPresetRow}
+              >
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('all')}
+                >
+                  <Text style={styles.smallPresetText}>{t('All Dates')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('month')}
+                >
+                  <Text style={styles.smallPresetText}>{t('This Month')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('30days')}
+                >
+                  <Text style={styles.smallPresetText}>{t('Last 30 Days')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('quarter')}
+                >
+                  <Text style={styles.smallPresetText}>{t('Quarter')}</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
           </>
         )}
 
@@ -1059,8 +1638,9 @@ export default function ReportsScreen() {
         {(activeReport === 'activity' || activeReport === 'expense') && (
           <>
             <SearchableSelect
-              label={t('Farm') + ' *'}
-              placeholder={t('Select Farm')}
+              label={t('Farm')}
+              required
+              placeholder={t('Select farm')}
               searchPlaceholder={t('Search farms...')}
               items={
                 filtersData?.farms.map((f) => ({
@@ -1100,30 +1680,6 @@ export default function ReportsScreen() {
               />
             ) : null}
 
-            <View style={styles.modalSection}>
-              <Text style={styles.modalSectionLabel}>{t('Window Presets:')}</Text>
-              <View style={styles.modalPresetRow}>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('month')}
-                >
-                  <Text style={styles.modalPresetText}>{t('This Month')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('30days')}
-                >
-                  <Text style={styles.modalPresetText}>{t('Last 30 Days')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalPresetChip}
-                  onPress={() => applyDraftDatePreset('quarter')}
-                >
-                  <Text style={styles.modalPresetText}>{t('Quarter')}</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
             <View style={styles.dateRowContainer}>
               <View style={{ flex: 1 }}>
                 <ModernDatePicker
@@ -1139,6 +1695,40 @@ export default function ReportsScreen() {
                   onChange={setDraftToDate}
                 />
               </View>
+            </View>
+
+            <View style={[styles.modalSection, { marginTop: spacing.sm }]}>
+              <Text style={styles.modalSectionLabel}>{t('Window Presets:')}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.smallPresetRow}
+              >
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('all')}
+                >
+                  <Text style={styles.smallPresetText}>{t('All Dates')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('month')}
+                >
+                  <Text style={styles.smallPresetText}>{t('This Month')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('30days')}
+                >
+                  <Text style={styles.smallPresetText}>{t('Last 30 Days')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallPresetChip}
+                  onPress={() => applyDraftDatePreset('quarter')}
+                >
+                  <Text style={styles.smallPresetText}>{t('Quarter')}</Text>
+                </TouchableOpacity>
+              </ScrollView>
             </View>
           </>
         )}
@@ -1179,16 +1769,6 @@ export default function ReportsScreen() {
             <Text style={styles.exportExcelText}>{t('Export Excel')}</Text>
           </>
         )}
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={[styles.exportActionBtn, styles.shareWhatsappBtn]}
-        onPress={() => handleExport('pdf')}
-        disabled={exportLoading}
-        activeOpacity={0.7}
-      >
-        <Ionicons name="logo-whatsapp" size={15} color="#16a34a" />
-        <Text style={styles.shareWhatsappText}>{t('WhatsApp')}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -1295,6 +1875,10 @@ export default function ReportsScreen() {
     // ATTENDANCE REPORT VIEW
     // ----------------------------------------------------
     if (activeReport === 'attendance') {
+      const staffDisplayName =
+        selectedWorkerName || attendanceData?.rows?.[0]?.staff_name || t('Staff');
+      const staffInitial = staffDisplayName.trim().slice(0, 1).toUpperCase() || 'S';
+
       return (
         <View style={styles.reportContainer}>
           {reportLoading ? (
@@ -1302,110 +1886,224 @@ export default function ReportsScreen() {
               <ActivityIndicator size="large" color={colors.primary} />
               <Text style={styles.loadingText}>{t('Generating attendance report...')}</Text>
             </View>
-          ) : !selectedFarm && !selectedWorker ? (
+          ) : attFilterType === 'staff' && !selectedWorker ? (
             renderEmptyReport(
-              t('Select a Farm or Staff'),
-              t('Choose a farm or worker from the filters above to generate the attendance summary.'),
+              t('Select a Staff Member'),
+              t('Choose a staff member from the filters above to generate the attendance summary.'),
               'clipboard-outline'
             )
+          ) : !attendanceData || attendanceData.rows.length === 0 ? (
+            <ScrollView contentContainerStyle={styles.reportListContent}>
+              {renderEmptyReport(
+                t('No reports found'),
+                t('No muster records found for this period. Try adjusting your month or filter.'),
+                'calendar-outline'
+              )}
+            </ScrollView>
           ) : (
-            <FlatList
-              data={attendanceData?.rows || []}
-              keyExtractor={(item) => item.id.toString()}
+            <ScrollView
               contentContainerStyle={styles.reportListContent}
-              ListHeaderComponent={
-                <View style={{ marginBottom: spacing.md }}>
-                  {renderSummaryCard()}
-                  {attendanceData ? (
-                    <>
-                      <View style={styles.metricsGrid}>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('PRESENT')}
-                            value={attendanceData.summary.present}
-                            iconName="check-circle"
-                            iconColor={colors.successText}
-                            iconBg={colors.successSurface}
-                          />
+              showsVerticalScrollIndicator={false}
+            >
+              {/* By Staff: Staff Detail Card & 3 Metric Cards (Present / Half Day / Absent) */}
+              {attFilterType === 'staff' && (
+                <View style={{ gap: 12, marginBottom: 12 }}>
+                  <View style={styles.attStaffDetailCard}>
+                    <View style={styles.attStaffDetailRow}>
+                      <View style={styles.attStaffDetailAvatar}>
+                        <Text style={styles.attStaffDetailAvatarText}>{staffInitial}</Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.attStaffDetailName}>{staffDisplayName}</Text>
+                        <View style={styles.attStaffDetailLocationRow}>
+                          <Ionicons name="location-outline" size={13} color={colors.slate500} />
+                          <Text style={styles.attStaffDetailLocationText} numberOfLines={1}>
+                            {attendanceMatrix.assignedFarmsLabel}
+                          </Text>
                         </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('HALF DAYS')}
-                            value={attendanceData.summary.half_day}
-                            iconName="circle-half-full"
-                            iconColor={colors.warningText}
-                            iconBg={colors.warningSurface}
-                          />
-                        </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('TOTAL')}
-                            value={attendanceData.summary.total_attendance}
-                            iconName="calendar-check"
-                            iconColor={colors.infoText}
-                            iconBg={colors.infoSurface}
-                          />
+                        <View style={styles.attStaffDetailMetaRow}>
+                          <View style={styles.attStaffDetailPill}>
+                            <Text style={styles.attStaffDetailPillText}>
+                              {attendanceMatrix.rangeLabel}
+                            </Text>
+                          </View>
+                          <View style={styles.attStaffDetailPill}>
+                            <Text style={styles.attStaffDetailPillText}>
+                              {t('Total Attendance: :count', {
+                                count: attendanceData.summary.total_attendance,
+                              })}
+                            </Text>
+                          </View>
                         </View>
                       </View>
-                      {renderExportToolbar()}
-                    </>
-                  ) : null}
+                    </View>
+                  </View>
+
+                  <View style={styles.attMetricsGrid}>
+                    <View style={[styles.attMetricCard, styles.attMetricPresent]}>
+                      <Text style={styles.attMetricLabel}>{t('Present')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f8f64' }]}>
+                        {attendanceData.summary.present}
+                      </Text>
+                    </View>
+                    <View style={[styles.attMetricCard, styles.attMetricHalf]}>
+                      <Text style={styles.attMetricLabel}>{t('Half Day')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#b7791f' }]}>
+                        {attendanceData.summary.half_day}
+                      </Text>
+                    </View>
+                    <View style={[styles.attMetricCard, styles.attMetricAbsent]}>
+                      <Text style={styles.attMetricLabel}>{t('Absent')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#475569' }]}>
+                        {attendanceData.summary.absent}
+                      </Text>
+                    </View>
+                  </View>
                 </View>
-              }
-              ListEmptyComponent={
-                renderEmptyReport(
-                  t('No reports found'),
-                  t('No muster records found for this period. Try adjusting your month or farm filter.'),
-                  'calendar-outline'
-                )
-              }
-              renderItem={({ item }) => {
-                const statusVariant =
-                  item.status === 'PRESENT'
-                    ? 'success'
-                    : item.status === 'HALF_DAY'
-                    ? 'warning'
-                    : 'danger';
+              )}
 
-                const statusLabel =
-                  item.status === 'PRESENT'
-                    ? t('PRESENT')
-                    : item.status === 'HALF_DAY'
-                    ? t('HALF DAYS')
-                    : t('ABSENT');
+              {/* Attendance Matrix Card */}
+              <View style={styles.attMatrixCard}>
+                <View style={styles.attMatrixHeader}>
+                  <View>
+                    <Text style={styles.attMatrixTitle}>{t('Attendance')}</Text>
+                    <Text style={styles.attMatrixSubtitle}>{attendanceMatrix.rangeLabel}</Text>
+                  </View>
+                  <View style={styles.attLegendRow}>
+                    <View style={styles.attLegendItem}>
+                      <View style={[styles.attLegendDot, { backgroundColor: '#0f8f64' }]} />
+                      <Text style={styles.attLegendText}>{t('Present')}</Text>
+                    </View>
+                    <View style={styles.attLegendItem}>
+                      <View style={[styles.attLegendDot, { backgroundColor: '#f59e0b' }]} />
+                      <Text style={styles.attLegendText}>{t('Half Day')}</Text>
+                    </View>
+                    <View style={styles.attLegendItem}>
+                      <View style={[styles.attLegendDot, { backgroundColor: '#94a3b8' }]} />
+                      <Text style={styles.attLegendText}>{t('Absent')}</Text>
+                    </View>
+                  </View>
+                </View>
 
-                return (
-                  <BentoCard variant="elevated" style={styles.rowCard}>
-                    <View style={styles.rowHeader}>
-                      <View style={styles.dateRow}>
-                        <Ionicons name="calendar-outline" size={13} color={colors.slate500} />
-                        <Text style={styles.rowDate}>
-                          {new Date(item.date).toLocaleDateString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
+                <View style={styles.attMatrixTableWrap}>
+                  {/* Fixed Left Column: Staff Name */}
+                  <View style={styles.attMatrixFixedCol}>
+                    <View style={[styles.attMatrixHeaderCell, styles.attMatrixStaffHeader]}>
+                      <Text style={styles.attMatrixThText}>{t('Staff Name')}</Text>
+                    </View>
+                    {attendanceMatrix.visibleRows.map((row) => (
+                      <View key={row.name} style={styles.attMatrixStaffCell}>
+                        <View style={styles.attMatrixAvatar}>
+                          <Text style={styles.attMatrixAvatarText}>{row.initials}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.attMatrixStaffName} numberOfLines={1}>
+                            {row.name}
+                          </Text>
+                          <Text style={styles.attMatrixStaffMeta}>{row.summary}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+
+                  {/* Horizontally Scrollable Day Columns + Total */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ flex: 1 }}
+                  >
+                    <View>
+                      {/* Day Header Row */}
+                      <View style={styles.attMatrixDaysHeaderRow}>
+                        {attendanceMatrix.dates.map((d) => (
+                          <View key={d.dateKey} style={styles.attMatrixDayHeaderCell}>
+                            <Text style={styles.attMatrixDayLetter}>{d.weekdayLetter}</Text>
+                            <Text style={styles.attMatrixDayNum}>{d.dayNum}</Text>
+                          </View>
+                        ))}
+                        <View style={styles.attMatrixTotalHeaderCell}>
+                          <Text style={styles.attMatrixThText}>{t('Total')}</Text>
+                        </View>
+                      </View>
+
+                      {/* Day Body Rows */}
+                      {attendanceMatrix.visibleRows.map((row) => (
+                        <View key={row.name} style={styles.attMatrixDaysBodyRow}>
+                          {attendanceMatrix.dates.map((d) => {
+                            const status = row.cells[d.dateKey];
+                            const dotColor =
+                              status === 'PRESENT'
+                                ? '#0f8f64'
+                                : status === 'HALF_DAY'
+                                ? '#f59e0b'
+                                : status === 'ABSENT'
+                                ? '#94a3b8'
+                                : '#e2e8f0';
+                            const isMissing = !status;
+
+                            return (
+                              <View key={d.dateKey} style={styles.attMatrixDayCell}>
+                                <View
+                                  style={[
+                                    styles.attStatusDot,
+                                    isMissing && styles.attStatusDotMissing,
+                                    { backgroundColor: dotColor },
+                                  ]}
+                                />
+                              </View>
+                            );
                           })}
-                        </Text>
-                      </View>
-                      <StatusBadge label={statusLabel} variant={statusVariant} dot />
+                          <View style={styles.attMatrixTotalCell}>
+                            <Text style={styles.attMatrixTotalText}>{row.score}</Text>
+                          </View>
+                        </View>
+                      ))}
                     </View>
+                  </ScrollView>
+                </View>
 
-                    <Text style={styles.rowTitle}>{item.staff_name}</Text>
-                    <View style={styles.rowMetaPill}>
-                      <Ionicons name="map-outline" size={12} color={colors.slate500} />
-                      <Text style={styles.rowMetaText}>{item.farm_name}</Text>
-                    </View>
+                {/* Matrix Pagination Footer */}
+                {attendanceMatrix.totalRows > 7 && (
+                  <View style={styles.attMatrixFooter}>
+                    <TouchableOpacity
+                      style={[
+                        styles.attPageBtn,
+                        attendanceMatrix.currentPage <= 1 && styles.attPageBtnDisabled,
+                      ]}
+                      disabled={attendanceMatrix.currentPage <= 1}
+                      onPress={() => setAttMatrixPage((p) => Math.max(1, p - 1))}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.attPageBtnText}>{t('Prev')}</Text>
+                    </TouchableOpacity>
 
-                    {item.notes ? (
-                      <View style={styles.notesBox}>
-                        <Ionicons name="chatbubble-outline" size={12} color={colors.slate500} />
-                        <Text style={styles.rowNotes}>{item.notes}</Text>
-                      </View>
-                    ) : null}
-                  </BentoCard>
-                );
-              }}
-            />
+                    <Text style={styles.attPageInfo}>
+                      {t('Page :page of :total', {
+                        page: attendanceMatrix.currentPage,
+                        total: attendanceMatrix.totalPages,
+                      })}
+                    </Text>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.attPageBtn,
+                        attendanceMatrix.currentPage >= attendanceMatrix.totalPages &&
+                          styles.attPageBtnDisabled,
+                      ]}
+                      disabled={attendanceMatrix.currentPage >= attendanceMatrix.totalPages}
+                      onPress={() =>
+                        setAttMatrixPage((p) => Math.min(attendanceMatrix.totalPages, p + 1))
+                      }
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.attPageBtnText}>{t('Next')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+
+              <View style={{ marginTop: 12 }}>{renderExportToolbar()}</View>
+            </ScrollView>
           )}
         </View>
       );
@@ -1415,6 +2113,14 @@ export default function ReportsScreen() {
     // PAYMENT REPORT VIEW
     // ----------------------------------------------------
     if (activeReport === 'payment') {
+      const staffName = selectedWorkerName || t('Staff');
+      const parts = staffName.trim().split(/\s+/);
+      const staffInitials =
+        parts.length >= 2
+          ? `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase()
+          : staffName.slice(0, 2).toUpperCase() || 'S';
+      const rangeLabel = getSelectedRangeLabel(fromDate, toDate);
+
       return (
         <View style={styles.reportContainer}>
           {reportLoading ? (
@@ -1425,75 +2131,168 @@ export default function ReportsScreen() {
           ) : !selectedWorker ? (
             renderEmptyReport(
               t('Select a Staff Member'),
-              t('Choose a staff member above to audit salary advances, payments, and payouts.'),
+              t('Choose a staff member from the filters above to audit salary advances, payments, and payouts.'),
               'cash-outline'
             )
           ) : (
-            <FlatList
-              data={paymentData?.rows || []}
-              keyExtractor={(item) => item.id.toString()}
+            <ScrollView
               contentContainerStyle={styles.reportListContent}
-              ListHeaderComponent={
-                <View style={{ marginBottom: spacing.md }}>
-                  {renderSummaryCard()}
-                  {paymentData ? (
-                    <>
-                      <View style={styles.metricsGrid}>
-                        <View style={{ flex: 1 }}>
-                          <MetricTile
-                            label={t('TOTAL SALARY PAID')}
-                            value={formatCurrency(paymentData.summary.total_amount)}
-                            iconName="cash-check"
-                            iconColor={colors.successText}
-                            iconBg={colors.successSurface}
-                          />
-                        </View>
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Staff Detail Card */}
+              <View style={[styles.attStaffDetailCard, { marginBottom: 12 }]}>
+                <View style={styles.attStaffDetailRow}>
+                  <View style={styles.attStaffDetailAvatar}>
+                    <Text style={styles.attStaffDetailAvatarText}>{staffInitials}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.payStaffDetailKicker}>{t('SELECTED STAFF')}</Text>
+                    <Text style={styles.attStaffDetailName}>{staffName}</Text>
+                    <View style={styles.attStaffDetailMetaRow}>
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>{rangeLabel}</Text>
                       </View>
-                      {renderExportToolbar()}
-                    </>
-                  ) : null}
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>
+                          {includeSettled ? t('Settled Included') : t('Unsettled Only')}
+                        </Text>
+                      </View>
+                      {includeFamily && (
+                        <View style={styles.attStaffDetailPill}>
+                          <Text style={styles.attStaffDetailPillText}>{t('Family Included')}</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
                 </View>
-              }
-              ListEmptyComponent={
+              </View>
+
+              {!paymentData || paymentData.rows.length === 0 ? (
                 renderEmptyReport(
                   t('No reports found'),
                   t('No payment records found for this period. Try adjusting your date range or staff filter.'),
                   'cash-outline'
                 )
-              }
-              renderItem={({ item }) => (
-                <BentoCard variant="elevated" style={styles.rowCard}>
-                  <View style={styles.rowHeader}>
-                    <View style={styles.dateRow}>
-                      <Ionicons name="calendar-outline" size={13} color={colors.slate500} />
-                      <Text style={styles.rowDate}>
-                        {new Date(item.date).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
+              ) : (
+                <>
+                  {/* 3 Metric Cards: Total Paid / Entries / Top Method */}
+                  <View style={[styles.attMetricsGrid, { marginBottom: 12 }]}>
+                    <View style={[styles.attMetricCard, styles.attMetricPresent]}>
+                      <Text style={styles.attMetricLabel}>{t('Total Paid')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f8f64', fontSize: 16 }]}>
+                        {formatCurrency(paymentData.summary.total_amount)}
                       </Text>
                     </View>
-                    <Text style={styles.amountText}>{formatCurrency(item.amount)}</Text>
-                  </View>
-
-                  <View style={styles.paymentMetaRow}>
-                    <StatusBadge
-                      label={item.payment_method?.replace('_', ' ').toUpperCase() || 'CASH'}
-                      variant="info"
-                    />
-                    <Text style={styles.disbursedText}>{t('Disbursed by:')} {item.given_by}</Text>
-                  </View>
-
-                  {item.notes ? (
-                    <View style={styles.notesBox}>
-                      <Ionicons name="chatbubble-outline" size={12} color={colors.slate500} />
-                      <Text style={styles.rowNotes}>{item.notes}</Text>
+                    <View style={styles.attMetricCard}>
+                      <Text style={styles.attMetricLabel}>{t('Entries')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f172a', fontSize: 16 }]}>
+                        {paymentViewData.totalRows}
+                      </Text>
                     </View>
-                  ) : null}
-                </BentoCard>
+                    <View style={styles.attMetricCard}>
+                      <Text style={styles.attMetricLabel}>{t('Top Method')}</Text>
+                      <Text
+                        style={[styles.attMetricValue, { color: '#1d4ed8', fontSize: 14 }]}
+                        numberOfLines={1}
+                      >
+                        {paymentViewData.topMethod}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Payment History Table Card */}
+                  <View style={styles.attMatrixCard}>
+                    <View style={styles.attMatrixHeader}>
+                      <View>
+                        <Text style={styles.attMatrixTitle}>{t('Payment History')}</Text>
+                        <Text style={styles.attMatrixSubtitle}>{rangeLabel}</Text>
+                      </View>
+                    </View>
+
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      <View>
+                        {/* Table Header */}
+                        <View style={styles.payTableHeaderRow}>
+                          <Text style={[styles.payTableTh, styles.payColDate]}>{t('Date')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColAmount]}>{t('Amount')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColMethod]}>{t('Method')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColGivenBy]}>{t('Given By')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColNotes]}>{t('Notes')}</Text>
+                        </View>
+
+                        {/* Table Body */}
+                        {paymentViewData.visibleRows.map((item) => (
+                          <View key={item.id} style={styles.payTableBodyRow}>
+                            <Text style={[styles.payTableTd, styles.payColDate]}>
+                              {item.date && item.date !== '-'
+                                ? new Date(item.date).toLocaleDateString('en-IN', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : '-'}
+                            </Text>
+                            <Text style={[styles.payTableTdAmount, styles.payColAmount]}>
+                              {formatCurrency(item.amount)}
+                            </Text>
+                            <Text style={[styles.payTableTdMeta, styles.payColMethod]} numberOfLines={1}>
+                              {item.payment_method?.replace('_', ' ') || '-'}
+                            </Text>
+                            <Text style={[styles.payTableTd, styles.payColGivenBy]} numberOfLines={1}>
+                              {item.given_by || '-'}
+                            </Text>
+                            <Text style={[styles.payTableTdMeta, styles.payColNotes]} numberOfLines={2}>
+                              {item.notes || '-'}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </ScrollView>
+
+                    {/* 7-Row Pagination Footer */}
+                    {paymentViewData.totalRows > 7 && (
+                      <View style={styles.attMatrixFooter}>
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            paymentViewData.currentPage <= 1 && styles.attPageBtnDisabled,
+                          ]}
+                          disabled={paymentViewData.currentPage <= 1}
+                          onPress={() => setPaymentListPage((p) => Math.max(1, p - 1))}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Prev')}</Text>
+                        </TouchableOpacity>
+
+                        <Text style={styles.attPageInfo}>
+                          {t('Page :page of :total', {
+                            page: paymentViewData.currentPage,
+                            total: paymentViewData.totalPages,
+                          })}
+                        </Text>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            paymentViewData.currentPage >= paymentViewData.totalPages &&
+                              styles.attPageBtnDisabled,
+                          ]}
+                          disabled={paymentViewData.currentPage >= paymentViewData.totalPages}
+                          onPress={() =>
+                            setPaymentListPage((p) => Math.min(paymentViewData.totalPages, p + 1))
+                          }
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Next')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={{ marginTop: 12 }}>{renderExportToolbar()}</View>
+                </>
               )}
-            />
+            </ScrollView>
           )}
         </View>
       );
@@ -1503,6 +2302,10 @@ export default function ReportsScreen() {
     // ACTIVITIES REPORT VIEW
     // ----------------------------------------------------
     if (activeReport === 'activity') {
+      const farmLabel = selectedFarmName || t('Farm');
+      const farmInitials = farmLabel.trim().slice(0, 2).toUpperCase() || 'F';
+      const rangeLabel = getSelectedRangeLabel(fromDate, toDate);
+
       return (
         <View style={styles.reportContainer}>
           {reportLoading ? (
@@ -1513,101 +2316,170 @@ export default function ReportsScreen() {
           ) : !selectedFarm ? (
             renderEmptyReport(
               t('Select a Farm'),
-              t('Select a farm to audit agricultural tasks, operations, and status.'),
+              t('Select a farm and adjust the date range to view farm activity records.'),
               'construct-outline'
             )
           ) : (
-            <FlatList
-              data={activityData?.rows || []}
-              keyExtractor={(item) => item.id.toString()}
+            <ScrollView
               contentContainerStyle={styles.reportListContent}
-              ListHeaderComponent={
-                <View style={{ marginBottom: spacing.md }}>
-                  {renderSummaryCard()}
-                  {activityData ? (
-                    <>
-                      <View style={styles.metricsGrid}>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('ACTIVITIES')}
-                            value={activityData.summary.total}
-                            iconName="clipboard-list-outline"
-                            iconColor={colors.slate700}
-                            iconBg={colors.slate100}
-                          />
-                        </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('COMPLETED')}
-                            value={activityData.summary.completed}
-                            iconName="check-circle"
-                            iconColor={colors.successText}
-                            iconBg={colors.successSurface}
-                          />
-                        </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('PENDING')}
-                            value={activityData.summary.open}
-                            iconName="clock-outline"
-                            iconColor={colors.warningText}
-                            iconBg={colors.warningSurface}
-                          />
-                        </View>
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Farm Context Card */}
+              <View style={[styles.attStaffDetailCard, { marginBottom: 12 }]}>
+                <View style={styles.attStaffDetailRow}>
+                  <View style={[styles.attStaffDetailAvatar, { backgroundColor: '#fff7ed' }]}>
+                    <Text style={[styles.attStaffDetailAvatarText, { color: '#ea580c' }]}>
+                      {farmInitials}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.payStaffDetailKicker}>{t('SELECTED FARM')}</Text>
+                    <Text style={styles.attStaffDetailName}>{farmLabel}</Text>
+                    <View style={styles.attStaffDetailMetaRow}>
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>{rangeLabel}</Text>
                       </View>
-                      {renderExportToolbar()}
-                    </>
-                  ) : null}
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>
+                          {selectedCycleName || t('All Farm Cycles')}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
                 </View>
-              }
-              ListEmptyComponent={
+              </View>
+
+              {!activityData || activityData.rows.length === 0 ? (
                 renderEmptyReport(
                   t('No reports found'),
                   t('No activity logs recorded for this selection. Try adjusting your date range or farm filter.'),
                   'clipboard-outline'
                 )
-              }
-              renderItem={({ item }) => {
-                const isCompleted = item.status === 'COMPLETED';
-                const statusLabel = isCompleted ? t('COMPLETED') : t('PENDING');
-                return (
-                  <BentoCard variant="elevated" style={styles.rowCard}>
-                    <View style={styles.rowHeader}>
-                      <View style={styles.dateRow}>
-                        <Ionicons name="calendar-outline" size={13} color={colors.slate500} />
-                        <Text style={styles.rowDate}>
-                          {new Date(item.date).toLocaleDateString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </Text>
-                      </View>
-                      <StatusBadge
-                        label={statusLabel}
-                        variant={isCompleted ? 'success' : 'warning'}
-                        dot
-                      />
-                    </View>
-
-                    <Text style={styles.rowTitle}>{item.activity}</Text>
-                    <View style={styles.rowMetaPill}>
-                      <Ionicons name="leaf-outline" size={12} color={colors.purpleText} />
-                      <Text style={[styles.rowMetaText, { color: colors.purpleText }]}>
-                        {item.cycle}
+              ) : (
+                <>
+                  {/* 3 Metric Cards: Total Activities / Completed / Open */}
+                  <View style={[styles.attMetricsGrid, { marginBottom: 12 }]}>
+                    <View style={[styles.attMetricCard, styles.attMetricPresent]}>
+                      <Text style={styles.attMetricLabel}>{t('Total Activities')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f8f64', fontSize: 18 }]}>
+                        {activityData.summary.total}
                       </Text>
                     </View>
+                    <View style={styles.attMetricCard}>
+                      <Text style={styles.attMetricLabel}>{t('Completed')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#1d4ed8', fontSize: 18 }]}>
+                        {activityData.summary.completed}
+                      </Text>
+                    </View>
+                    <View style={[styles.attMetricCard, styles.attMetricHalf]}>
+                      <Text style={styles.attMetricLabel}>{t('Open')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#b7791f', fontSize: 18 }]}>
+                        {activityData.summary.open}
+                      </Text>
+                    </View>
+                  </View>
 
-                    {item.notes ? (
-                      <View style={styles.notesBox}>
-                        <Ionicons name="chatbubble-outline" size={12} color={colors.slate500} />
-                        <Text style={styles.rowNotes}>{item.notes}</Text>
+                  {/* Activity History Table Card */}
+                  <View style={styles.attMatrixCard}>
+                    <View style={styles.attMatrixHeader}>
+                      <View>
+                        <Text style={styles.attMatrixTitle}>{t('Activity History')}</Text>
+                        <Text style={styles.attMatrixSubtitle}>{rangeLabel}</Text>
                       </View>
-                    ) : null}
-                  </BentoCard>
-                );
-              }}
-            />
+                    </View>
+
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      <View>
+                        <View style={styles.payTableHeaderRow}>
+                          <Text style={[styles.payTableTh, styles.payColDate]}>{t('Date')}</Text>
+                          <Text style={[styles.payTableTh, styles.actColActivity]}>{t('Activity')}</Text>
+                          {!selectedCycle && (
+                            <Text style={[styles.payTableTh, styles.actColCycle]}>{t('Farm Cycle')}</Text>
+                          )}
+                          <Text style={[styles.payTableTh, styles.actColStatus]}>{t('Status')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColNotes]}>{t('Notes')}</Text>
+                        </View>
+
+                        {activityViewData.visibleRows.map((item) => {
+                          const isCompleted = item.status === 'COMPLETED';
+                          return (
+                            <View key={item.id} style={styles.payTableBodyRow}>
+                              <Text style={[styles.payTableTd, styles.payColDate]}>
+                                {item.date && item.date !== '-'
+                                  ? new Date(item.date).toLocaleDateString('en-IN', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })
+                                  : '-'}
+                              </Text>
+                              <Text style={[styles.payTableTd, styles.actColActivity]} numberOfLines={2}>
+                                {item.activity || '-'}
+                              </Text>
+                              {!selectedCycle && (
+                                <Text style={[styles.payTableTdMeta, styles.actColCycle]} numberOfLines={1}>
+                                  {item.cycle || '-'}
+                                </Text>
+                              )}
+                              <View style={styles.actColStatus}>
+                                <StatusBadge
+                                  label={isCompleted ? t('Completed') : t('Pending')}
+                                  variant={isCompleted ? 'success' : 'warning'}
+                                  dot
+                                />
+                              </View>
+                              <Text style={[styles.payTableTdMeta, styles.payColNotes]} numberOfLines={2}>
+                                {item.notes || '-'}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+
+                    {activityViewData.totalRows > 7 && (
+                      <View style={styles.attMatrixFooter}>
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            activityViewData.currentPage <= 1 && styles.attPageBtnDisabled,
+                          ]}
+                          disabled={activityViewData.currentPage <= 1}
+                          onPress={() => setActivityListPage((p) => Math.max(1, p - 1))}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Prev')}</Text>
+                        </TouchableOpacity>
+
+                        <Text style={styles.attPageInfo}>
+                          {t('Page :page of :total', {
+                            page: activityViewData.currentPage,
+                            total: activityViewData.totalPages,
+                          })}
+                        </Text>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            activityViewData.currentPage >= activityViewData.totalPages &&
+                              styles.attPageBtnDisabled,
+                          ]}
+                          disabled={activityViewData.currentPage >= activityViewData.totalPages}
+                          onPress={() =>
+                            setActivityListPage((p) => Math.min(activityViewData.totalPages, p + 1))
+                          }
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Next')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={{ marginTop: 12 }}>{renderExportToolbar()}</View>
+                </>
+              )}
+            </ScrollView>
           )}
         </View>
       );
@@ -1617,6 +2489,10 @@ export default function ReportsScreen() {
     // EXPENSES REPORT VIEW
     // ----------------------------------------------------
     if (activeReport === 'expense') {
+      const farmLabel = selectedFarmName || t('Farm');
+      const farmInitials = farmLabel.trim().slice(0, 2).toUpperCase() || 'F';
+      const rangeLabel = getSelectedRangeLabel(fromDate, toDate);
+
       return (
         <View style={styles.reportContainer}>
           {reportLoading ? (
@@ -1627,101 +2503,174 @@ export default function ReportsScreen() {
           ) : !selectedFarm ? (
             renderEmptyReport(
               t('Select a Farm'),
-              t('Select a farm and date window above to analyze spending and operational expenses.'),
+              t('Select a farm and adjust the date range to view farm expense records.'),
               'receipt-outline'
             )
           ) : (
-            <FlatList
-              data={expenseData?.rows || []}
-              keyExtractor={(item) => item.id.toString()}
+            <ScrollView
               contentContainerStyle={styles.reportListContent}
-              ListHeaderComponent={
-                <View style={{ marginBottom: spacing.md }}>
-                  {renderSummaryCard()}
-                  {expenseData ? (
-                    <>
-                      <View style={styles.metricsGrid}>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('TOTAL SPEND')}
-                            value={formatCurrency(expenseData.summary.total_spend)}
-                            iconName="cash-multiple"
-                            iconColor={colors.dangerText}
-                            iconBg={colors.dangerSurface}
-                          />
-                        </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('ENTRIES')}
-                            value={expenseData.summary.entries_count}
-                            iconName="receipt"
-                            iconColor={colors.slate700}
-                            iconBg={colors.slate100}
-                          />
-                        </View>
-                        <View style={styles.summaryTile}>
-                          <MetricTile
-                            label={t('CLEARED')}
-                            value={formatCurrency(expenseData.summary.completed_amount)}
-                            iconName="check-decagram"
-                            iconColor={colors.successText}
-                            iconBg={colors.successSurface}
-                          />
-                        </View>
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Farm Context Card */}
+              <View style={[styles.attStaffDetailCard, { marginBottom: 12 }]}>
+                <View style={styles.attStaffDetailRow}>
+                  <View style={[styles.attStaffDetailAvatar, { backgroundColor: '#fef2f2' }]}>
+                    <Text style={[styles.attStaffDetailAvatarText, { color: '#dc2626' }]}>
+                      {farmInitials}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.payStaffDetailKicker}>{t('SELECTED FARM')}</Text>
+                    <Text style={styles.attStaffDetailName}>{farmLabel}</Text>
+                    <View style={styles.attStaffDetailMetaRow}>
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>{rangeLabel}</Text>
                       </View>
-                      {renderExportToolbar()}
-                    </>
-                  ) : null}
-                </View>
-              }
-              ListEmptyComponent={
-                renderEmptyReport(
-                  t('No reports found'),
-                  t('No expense records found for this period. Try adjusting your date range or category filter.'),
-                  'wallet-outline'
-                )
-              }
-              renderItem={({ item }) => {
-                const isCompleted = item.payment_status === 'COMPLETED';
-                return (
-                  <BentoCard variant="elevated" style={styles.rowCard}>
-                    <View style={styles.rowHeader}>
-                      <View style={styles.dateRow}>
-                        <Ionicons name="calendar-outline" size={13} color={colors.slate500} />
-                        <Text style={styles.rowDate}>
-                          {new Date(item.date).toLocaleDateString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
+                      <View style={styles.attStaffDetailPill}>
+                        <Text style={styles.attStaffDetailPillText}>
+                          {selectedCycleName || t('All Farm Cycles')}
                         </Text>
                       </View>
-                      <Text style={styles.amountText}>{formatCurrency(item.amount)}</Text>
                     </View>
+                  </View>
+                </View>
+              </View>
 
-                    <Text style={styles.rowTitle}>{item.category}</Text>
-
-                    <View style={styles.rowMetaRow}>
-                      <StatusBadge
-                        label={item.payment_status}
-                        variant={isCompleted ? 'success' : 'danger'}
-                        dot
-                      />
-                      <Text style={styles.methodLabel}>
-                        {t('Via:')} {item.payment_method?.replace('_', ' ').toUpperCase() || 'CASH'}
+              {!expenseData || expenseData.rows.length === 0 ? (
+                renderEmptyReport(
+                  t('No reports found'),
+                  t('No expense records found for this period. Try adjusting your date range or farm filter.'),
+                  'wallet-outline'
+                )
+              ) : (
+                <>
+                  {/* 3 Metric Cards: Total Spend / Entries / Completed Payments */}
+                  <View style={[styles.attMetricsGrid, { marginBottom: 12 }]}>
+                    <View style={[styles.attMetricCard, styles.attMetricPresent]}>
+                      <Text style={styles.attMetricLabel}>{t('Total Spend')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f8f64', fontSize: 15 }]}>
+                        {formatCurrency(expenseData.summary.total_spend)}
                       </Text>
                     </View>
+                    <View style={styles.attMetricCard}>
+                      <Text style={styles.attMetricLabel}>{t('Entries')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#1d4ed8', fontSize: 15 }]}>
+                        {expenseData.summary.entries_count}
+                      </Text>
+                    </View>
+                    <View style={styles.attMetricCard}>
+                      <Text style={styles.attMetricLabel}>{t('Completed')}</Text>
+                      <Text style={[styles.attMetricValue, { color: '#0f172a', fontSize: 15 }]}>
+                        {formatCurrency(expenseData.summary.completed_amount)}
+                      </Text>
+                    </View>
+                  </View>
 
-                    {item.notes ? (
-                      <View style={styles.notesBox}>
-                        <Ionicons name="chatbubble-outline" size={12} color={colors.slate500} />
-                        <Text style={styles.rowNotes}>{item.notes}</Text>
+                  {/* Expense History Table Card */}
+                  <View style={styles.attMatrixCard}>
+                    <View style={styles.attMatrixHeader}>
+                      <View>
+                        <Text style={styles.attMatrixTitle}>{t('Expense History')}</Text>
+                        <Text style={styles.attMatrixSubtitle}>{rangeLabel}</Text>
                       </View>
-                    ) : null}
-                  </BentoCard>
-                );
-              }}
-            />
+                    </View>
+
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      <View>
+                        <View style={styles.payTableHeaderRow}>
+                          <Text style={[styles.payTableTh, styles.payColDate]}>{t('Date')}</Text>
+                          <Text style={[styles.payTableTh, styles.actColActivity]}>{t('Expense')}</Text>
+                          <Text style={[styles.payTableTh, styles.actColCycle]}>{t('Farm Cycle')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColAmount]}>{t('Amount')}</Text>
+                          <Text style={[styles.payTableTh, styles.actColStatus]}>{t('Status')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColMethod]}>{t('Method')}</Text>
+                          <Text style={[styles.payTableTh, styles.payColNotes]}>{t('Notes')}</Text>
+                        </View>
+
+                        {expenseViewData.visibleRows.map((item) => {
+                          const isCompleted = item.payment_status === 'COMPLETED';
+                          return (
+                            <View key={item.id} style={styles.payTableBodyRow}>
+                              <Text style={[styles.payTableTd, styles.payColDate]}>
+                                {item.date && item.date !== '-'
+                                  ? new Date(item.date).toLocaleDateString('en-IN', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })
+                                  : '-'}
+                              </Text>
+                              <Text style={[styles.payTableTd, styles.actColActivity]} numberOfLines={2}>
+                                {item.category || '-'}
+                              </Text>
+                              <Text style={[styles.payTableTdMeta, styles.actColCycle]} numberOfLines={1}>
+                                {item.cycle || '-'}
+                              </Text>
+                              <Text style={[styles.payTableTdAmount, styles.payColAmount]}>
+                                {formatCurrency(item.amount)}
+                              </Text>
+                              <View style={styles.actColStatus}>
+                                <StatusBadge
+                                  label={item.payment_status}
+                                  variant={isCompleted ? 'success' : 'danger'}
+                                  dot
+                                />
+                              </View>
+                              <Text style={[styles.payTableTdMeta, styles.payColMethod]} numberOfLines={1}>
+                                {item.payment_method?.replace('_', ' ') || '-'}
+                              </Text>
+                              <Text style={[styles.payTableTdMeta, styles.payColNotes]} numberOfLines={2}>
+                                {item.notes || '-'}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+
+                    {expenseViewData.totalRows > 7 && (
+                      <View style={styles.attMatrixFooter}>
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            expenseViewData.currentPage <= 1 && styles.attPageBtnDisabled,
+                          ]}
+                          disabled={expenseViewData.currentPage <= 1}
+                          onPress={() => setExpenseListPage((p) => Math.max(1, p - 1))}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Prev')}</Text>
+                        </TouchableOpacity>
+
+                        <Text style={styles.attPageInfo}>
+                          {t('Page :page of :total', {
+                            page: expenseViewData.currentPage,
+                            total: expenseViewData.totalPages,
+                          })}
+                        </Text>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.attPageBtn,
+                            expenseViewData.currentPage >= expenseViewData.totalPages &&
+                              styles.attPageBtnDisabled,
+                          ]}
+                          disabled={expenseViewData.currentPage >= expenseViewData.totalPages}
+                          onPress={() =>
+                            setExpenseListPage((p) => Math.min(expenseViewData.totalPages, p + 1))
+                          }
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.attPageBtnText}>{t('Next')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={{ marginTop: 12 }}>{renderExportToolbar()}</View>
+                </>
+              )}
+            </ScrollView>
           )}
         </View>
       );
@@ -1811,7 +2760,7 @@ export default function ReportsScreen() {
             <View style={styles.modalDragIndicator} />
             <Text style={styles.modalTitle}>{t('Export & Share Report')}</Text>
             <Text style={styles.modalSubtitle}>
-              {t('Download reports or share directly to WhatsApp and other apps.')}
+              {t('Download and share reports in PDF or Excel format.')}
             </Text>
 
             <TouchableOpacity
@@ -1843,23 +2792,6 @@ export default function ReportsScreen() {
                 <Text style={styles.modalOptionTitle}>{t('Export as Excel (.xlsx)')}</Text>
                 <Text style={styles.modalOptionDesc}>
                   {t('Structured spreadsheet data compatible with Excel and Google Sheets.')}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#cbd5e1" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.exportModalOption}
-              onPress={() => handleExport('pdf')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.modalOptionIcon, { backgroundColor: '#dcfce7' }]}>
-                <Ionicons name="logo-whatsapp" size={24} color="#16a34a" />
-              </View>
-              <View style={styles.modalOptionInfo}>
-                <Text style={styles.modalOptionTitle}>{t('Share on WhatsApp')}</Text>
-                <Text style={styles.modalOptionDesc}>
-                  {t('Instantly send PDF report summary to workers, partners, or accountant.')}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#cbd5e1" />
@@ -2207,6 +3139,35 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginBottom: 8,
   },
+  filterTypeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  filterTypeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  filterTypeBtnActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  filterTypeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.slate600,
+  },
+  filterTypeBtnTextActive: {
+    color: colors.white,
+  },
   modalPresetRow: {
     flexDirection: 'row',
     gap: 8,
@@ -2221,6 +3182,24 @@ const styles = StyleSheet.create({
   },
   modalPresetText: {
     fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  smallPresetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  smallPresetChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  smallPresetText: {
+    fontSize: 11,
     fontWeight: '700',
     color: '#334155',
   },
@@ -2493,5 +3472,401 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#475569',
+  },
+
+  // PWA-style Attendance Report UI
+  attStaffDetailCard: {
+    backgroundColor: colors.white,
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#94a3b8',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  attStaffDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  attStaffDetailAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#e8f1ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attStaffDetailAvatarText: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#1d4ed8',
+  },
+  attStaffDetailName: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  attStaffDetailLocationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  attStaffDetailLocationText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.slate500,
+    flex: 1,
+  },
+  attStaffDetailMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  attStaffDetailPill: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  attStaffDetailPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  attMetricsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  attMetricCard: {
+    flex: 1,
+    backgroundColor: colors.white,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  attMetricPresent: {
+    backgroundColor: '#f0fdf4',
+    borderColor: '#bbf7d0',
+  },
+  attMetricHalf: {
+    backgroundColor: '#fffbeb',
+    borderColor: '#fde68a',
+  },
+  attMetricAbsent: {
+    backgroundColor: '#f8fafc',
+    borderColor: '#e2e8f0',
+  },
+  attMetricLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.slate500,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  attMetricValue: {
+    fontSize: 20,
+    fontWeight: '900',
+    marginTop: 4,
+  },
+  attMatrixCard: {
+    backgroundColor: colors.white,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    overflow: 'hidden',
+    shadowColor: '#94a3b8',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    elevation: 2,
+  },
+  attMatrixHeader: {
+    padding: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+  },
+  attMatrixTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  attMatrixSubtitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.slate500,
+    marginTop: 2,
+  },
+  attLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  attLegendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  attLegendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  attLegendText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.slate600,
+  },
+  attMatrixTableWrap: {
+    flexDirection: 'row',
+  },
+  attMatrixFixedCol: {
+    width: 148,
+    borderRightWidth: 1,
+    borderRightColor: '#e2e8f0',
+    backgroundColor: colors.white,
+  },
+  attMatrixHeaderCell: {
+    height: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    backgroundColor: '#f8fafc',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+  },
+  attMatrixStaffHeader: {
+    alignItems: 'flex-start',
+  },
+  attMatrixThText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.slate600,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  attMatrixStaffCell: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  attMatrixAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attMatrixAvatarText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  attMatrixStaffName: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  attMatrixStaffMeta: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.slate500,
+    marginTop: 1,
+  },
+  attMatrixDaysHeaderRow: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+  },
+  attMatrixDayHeaderCell: {
+    width: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attMatrixDayLetter: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: colors.slate600,
+  },
+  attMatrixDayNum: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#94a3b8',
+    marginTop: 2,
+  },
+  attMatrixTotalHeaderCell: {
+    width: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: '#e2e8f0',
+    height: '100%',
+  },
+  attMatrixDaysBodyRow: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  attMatrixDayCell: {
+    width: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attStatusDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+  },
+  attStatusDotMissing: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    opacity: 0.7,
+  },
+  attMatrixTotalCell: {
+    width: 52,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: '#f1f5f9',
+  },
+  attMatrixTotalText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  attMatrixFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#f8fafc',
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+  },
+  attPageBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  attPageBtnDisabled: {
+    opacity: 0.4,
+  },
+  attPageBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  attPageInfo: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.slate600,
+  },
+
+  // PWA-style Payment Report Table UI
+  payStaffDetailKicker: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: colors.slate500,
+    marginBottom: 2,
+  },
+  payTableHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  payTableTh: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.slate600,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  payTableBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+  },
+  payTableTd: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  payTableTdAmount: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0f8f64',
+  },
+  payTableTdMeta: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.slate600,
+  },
+  payColDate: {
+    width: 96,
+    paddingRight: 8,
+  },
+  payColAmount: {
+    width: 92,
+    paddingRight: 8,
+  },
+  payColMethod: {
+    width: 96,
+    paddingRight: 8,
+    textTransform: 'capitalize',
+  },
+  payColGivenBy: {
+    width: 110,
+    paddingRight: 8,
+  },
+  payColNotes: {
+    width: 160,
+  },
+  actColActivity: {
+    width: 130,
+    paddingRight: 8,
+  },
+  actColCycle: {
+    width: 120,
+    paddingRight: 8,
+  },
+  actColStatus: {
+    width: 110,
+    paddingRight: 8,
+    alignItems: 'flex-start',
   },
 });

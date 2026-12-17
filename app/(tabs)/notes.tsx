@@ -23,6 +23,7 @@ import { notesApi, NoteFilters } from '../../src/api/notes';
 import { NoteReminder, NoteReminderStatus } from '../../src/types';
 import { extractErrorMessage } from '../../src/api/client';
 import { AttachmentPicker } from '../../src/components/AttachmentPicker';
+import { NoteFormModal, NoteFormPayload } from '../../src/components/NoteFormModal';
 import { colors, radius, spacing, typography } from '../../src/theme/tokens';
 import { useTranslation } from '../../src/i18n/I18nContext';
 import { scheduleLocalReminder } from '../../src/utils/notifications';
@@ -152,6 +153,69 @@ export default function NotesScreen() {
     setNotifyAt(tomorrow.toISOString().split('T')[0]);
     setStatus('active');
     setCreateModalVisible(true);
+  };
+
+  const handleCreateNoteSubmit = async (payload: NoteFormPayload) => {
+    try {
+      await notesApi.create({
+        title: payload.title,
+        details: payload.details,
+        notify_enabled: payload.notify_enabled,
+        notify_at: payload.notify_at,
+        status: 'active',
+        attachment_path: payload.attachment_path,
+      });
+
+      if (payload.notify_enabled && payload.notify_at) {
+        const trigger = new Date(payload.notify_at);
+        if (!isNaN(trigger.getTime()) && trigger.getTime() > Date.now()) {
+          scheduleLocalReminder({
+            title: `Farm Reminder: ${payload.title}`,
+            body: payload.details || 'Scheduled farm note alert',
+            triggerDate: trigger,
+            data: { url: 'myfarmsapp://notes' },
+          });
+        }
+      }
+
+      setCreateModalVisible(false);
+      fetchNotes(1, false);
+      showToast(t('Note / Reminder created successfully!'), 'success');
+    } catch (error: any) {
+      if (error.message === 'Network Error' || !error.response) {
+        await offlineSync.enqueue({
+          endpoint: '/note-reminders',
+          method: 'POST',
+          data: {
+            title: payload.title,
+            details: payload.details,
+            notify_enabled: payload.notify_enabled,
+            notify_at: payload.notify_at,
+            status: 'active',
+            attachment_path: payload.attachment_path,
+          },
+          description: `Create Note: ${payload.title}`,
+        });
+
+        if (payload.notify_enabled && payload.notify_at) {
+          const trigger = new Date(payload.notify_at);
+          if (!isNaN(trigger.getTime()) && trigger.getTime() > Date.now()) {
+            scheduleLocalReminder({
+              title: `Farm Reminder: ${payload.title}`,
+              body: payload.details || 'Scheduled farm note alert',
+              triggerDate: trigger,
+              data: { url: 'myfarmsapp://notes' },
+            });
+          }
+        }
+
+        setCreateModalVisible(false);
+        showToast(t('You are offline. Note saved to sync queue.'), 'info');
+      } else {
+        console.error('Error saving note:', error);
+        showToast(extractErrorMessage(error, t('Failed to save note.')), 'error');
+      }
+    }
   };
 
   const handleSaveNote = async () => {
@@ -597,101 +661,12 @@ export default function NotesScreen() {
         </View>
       </ModalSheet>
 
-      {/* Add Note/Reminder Modal (matching NoteReminderForm) */}
-      <ModalSheet
+      {/* Add Note/Reminder Modal (shared with Edit Note UI) */}
+      <NoteFormModal
         visible={createModalVisible}
         onClose={() => setCreateModalVisible(false)}
-        title={notifyEnabled ? t('New Reminder') : t('New Note')}
-        maxHeight="88%"
-      >
-        <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <ModernInput
-            label={t('Title')}
-            required
-            value={title}
-            onChangeText={setTitle}
-            placeholder={t('e.g. Inspect drip line block B')}
-            placeholderTextColor="#94a3b8"
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          <ModernInput
-            label={t('Details & Instructions')}
-            value={details}
-            onChangeText={setDetails}
-            placeholder={t('Specific instructions, observation notes, product names...')}
-            placeholderTextColor="#94a3b8"
-            multiline
-            numberOfLines={4}
-            containerStyle={{ marginBottom: spacing.md }}
-          />
-
-          {/* Enable Reminder Switch */}
-          <View style={styles.modalSwitchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.modalSwitchLabel}>{t('Enable Reminder')}</Text>
-              <Text style={styles.modalSwitchSub}>{t('Schedule date for task notification')}</Text>
-            </View>
-            <Switch
-              value={notifyEnabled}
-              onValueChange={setNotifyEnabled}
-              trackColor={{ false: '#cbd5e1', true: '#86efac' }}
-              thumbColor={notifyEnabled ? colors.primary : '#f8fafc'}
-            />
-          </View>
-
-          {/* Notify At Date Picker (today or future only) */}
-          {notifyEnabled && (
-            <View style={styles.modalNotifyBox}>
-              <ModernDatePicker
-                label={t('Notify At')}
-                required
-                value={notifyAt}
-                onChange={setNotifyAt}
-                minDate={new Date().toISOString().split('T')[0]}
-              />
-            </View>
-          )}
-
-          {/* Attachment Picker */}
-          <View style={{ marginTop: 12 }}>
-            <AttachmentPicker
-              label={t('Attach Field Photo / Document')}
-              category="note-reminders"
-              currentPath={attachmentPath}
-              currentUrl={attachmentUrl}
-              onAttachmentChange={(p, u) => {
-                setAttachmentPath(p);
-                setAttachmentUrl(u);
-              }}
-            />
-          </View>
-
-          {/* Buttons */}
-          <View style={styles.modalBtnRow}>
-            <TouchableOpacity
-              style={styles.modalCancelBtn}
-              onPress={() => setCreateModalVisible(false)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.modalCancelText}>{t('Cancel')}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.modalSaveBtn}
-              onPress={handleSaveNote}
-              disabled={saving}
-              activeOpacity={0.7}
-            >
-              {saving ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Text style={styles.modalSaveText}>{notifyEnabled ? t('Save Reminder') : t('Save Note')}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </ModalSheet>
+        onSubmit={handleCreateNoteSubmit}
+      />
     </SafeAreaView>
   );
 }
@@ -1095,7 +1070,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
   },
   modalSwitchLabel: {
     fontSize: 14,

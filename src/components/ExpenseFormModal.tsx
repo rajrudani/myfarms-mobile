@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -38,11 +38,13 @@ export interface ExpenseFormModalProps {
   submitLabel?: string;
 }
 
+const EMPTY_FARMS: Farm[] = [];
+
 export const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   visible,
   onClose,
   onSubmit,
-  farms = [],
+  farms = EMPTY_FARMS,
   cropCycles,
   lockedFarmId,
   lockedCycleId,
@@ -62,9 +64,16 @@ export const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   const [notes, setNotes] = useState<string>('');
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const wasVisibleRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+
     setErrorMsg('');
     if (initialExpense) {
       setFarmId(

@@ -37,9 +37,10 @@ import {
 } from '../src/types';
 import { extractErrorMessage, getBaseUrl } from '../src/api/client';
 import { colors, radius, spacing, shadows } from '../src/theme/tokens';
-import { QuickChipGroup, ChipOption, ModalSheet, ModernInput, SearchableSelect, ModernDatePicker } from '../src/components/ui';
+import { QuickChipGroup, ChipOption, ModalSheet, ModernInput, SearchableSelect, ModernDatePicker, KeyboardModalOverlay } from '../src/components/ui';
 import { useResponsive } from '../src/utils/responsive';
 import { useTranslation } from '../src/i18n/I18nContext';
+import { useToast } from '../src/context/ToastContext';
 
 export const getAbsoluteImageUrl = (urlPath?: string | null) => {
   if (!urlPath) return undefined;
@@ -182,6 +183,7 @@ export default function CropCycleViewScreen() {
   const cycleIdentifier = (params.cycle_ulid as string) || (params.ulid as string) || (params.cycle_id as string) || (params.id as string);
   const { containerMaxWidth, isTablet } = useResponsive();
   const { t } = useTranslation();
+  const { showToast } = useToast();
 
   const [cycle, setCycle] = useState<CropCycle | null>(null);
   const [farm, setFarm] = useState<Farm | null>(null);
@@ -243,6 +245,10 @@ export default function CropCycleViewScreen() {
   ], [t]);
 
   // Edit Cycle form state
+  const [farmsList, setFarmsList] = useState<Farm[]>([]);
+  const [allCycles, setAllCycles] = useState<CropCycle[]>([]);
+  const [editFarmId, setEditFarmId] = useState('');
+  const [editCropId, setEditCropId] = useState('');
   const [editCropType, setEditCropType] = useState('');
   const [editAllocatedArea, setEditAllocatedArea] = useState('');
   const [editAllocatedAreaUnit, setEditAllocatedAreaUnit] = useState('acre');
@@ -250,6 +256,32 @@ export default function CropCycleViewScreen() {
   const [editStartedOn, setEditStartedOn] = useState('');
   const [editExpectedHarvestOn, setEditExpectedHarvestOn] = useState('');
   const [editCycleNotes, setEditCycleNotes] = useState('');
+
+  const editFarmAreaInfo = useMemo(() => {
+    if (!editFarmId) return null;
+    const targetFarm = farmsList.find(
+      (f) => f.ulid === editFarmId || f.id?.toString() === editFarmId.toString()
+    );
+    if (!targetFarm) return null;
+    const farmTotal = parseFloat(String(targetFarm.area || 0));
+    const excludeId = cycle?.id || cycle?.ulid;
+    const activeCyclesArea = allCycles
+      .filter((c) => {
+        const matchesFarm =
+          c.farm_id?.toString() === targetFarm.id?.toString() ||
+          (targetFarm.ulid && c.farm_id === targetFarm.ulid);
+        const notExcluded = !excludeId || (c.id !== excludeId && c.ulid !== excludeId);
+        return matchesFarm && c.status?.toUpperCase() === 'ACTIVE' && notExcluded;
+      })
+      .reduce((sum, c) => sum + (parseFloat(String(c.allocated_area)) || 0), 0);
+    const remaining = Math.max(0, farmTotal - activeCyclesArea);
+    return {
+      total: farmTotal,
+      remaining: Math.round(remaining * 100) / 100,
+      unit: targetFarm.area_unit,
+      name: targetFarm.name,
+    };
+  }, [editFarmId, farmsList, allCycles, cycle?.id, cycle?.ulid]);
   const [updatingCycle, setUpdatingCycle] = useState(false);
 
   // Harvest form state
@@ -315,6 +347,8 @@ export default function CropCycleViewScreen() {
       setCycle(cycleData);
 
       // Populate edit states
+      setEditFarmId(cycleData.farm_id?.toString() || cycleData.farm?.id?.toString() || '');
+      setEditCropId(cycleData.crop_id?.toString() || (cycleData as any)?.crop?.id?.toString() || '');
       setEditCropType(cycleData.crop_type || '');
       setEditAllocatedArea(cycleData.allocated_area?.toString() || '');
       setEditAllocatedAreaUnit(cycleData.allocated_area_unit || 'acre');
@@ -332,11 +366,13 @@ export default function CropCycleViewScreen() {
       const dbCycleId = cycleData.id || cycleIdentifier;
 
       // Fetch related data in parallel - load only first page (5 records) on initial opening
-      const [actsRes, expsRes, slsRes, farmData, masters, cropsData, inputProds] = await Promise.all([
+      const [actsRes, expsRes, slsRes, farmData, allFarmsData, allActiveCycles, masters, cropsData, inputProds] = await Promise.all([
         farmActivitiesApi.getPaginated({ crop_cycle_id: dbCycleId, page: 1, per_page: PER_PAGE }).catch(() => ({ data: [], meta: { current_page: 1, last_page: 1, per_page: PER_PAGE, total: 0 } } as any)),
         expensesApi.getPaginated({ crop_cycle_id: dbCycleId, page: 1, per_page: PER_PAGE }).catch(() => ({ data: [], meta: { current_page: 1, last_page: 1, per_page: PER_PAGE, total: 0 } } as any)),
         salesApi.getSalesPaginated({ crop_cycle_id: dbCycleId, page: 1, per_page: PER_PAGE }).catch(() => ({ data: [], meta: { current_page: 1, last_page: 1, per_page: PER_PAGE, total: 0 } } as any)),
         cycleData.farm_id ? farmsApi.getById(cycleData.farm_id).catch(() => null) : Promise.resolve(null),
+        farmsApi.getAll().catch(() => []),
+        cropCyclesApi.getAll({ status: 'ACTIVE' }).catch(() => []),
         mastersApi.getActivities().catch(() => []),
         mastersApi.getCrops().catch(() => []),
         mastersApi.getInputProducts({ status: 'active' }).catch(() => []),
@@ -358,9 +394,17 @@ export default function CropCycleViewScreen() {
       setSaleTotalPages(slsRes.meta?.last_page || Math.max(1, Math.ceil((slsRes.meta?.total ?? slsRes.data?.length ?? 0) / PER_PAGE)));
 
       if (farmData) setFarm(farmData);
+      setFarmsList(allFarmsData.filter((f: Farm) => f.is_active !== false));
+      setAllCycles(allActiveCycles || []);
       const effectiveMasters = masters.length > 0 ? masters : fallbackActivityMasters;
       setActivityMasters(effectiveMasters);
       setCrops(cropsData);
+      const matchedCrop = (cycleData as any).crop || cropsData.find(
+        (c: Crop) => c.id?.toString() === cycleData.crop_id?.toString() || c.ulid === cycleData.crop_id
+      );
+      if (cycleData.status?.toUpperCase() !== 'HARVESTED' && matchedCrop?.is_perennial) {
+        setCreateNextCycle(true);
+      }
       setInputProductsList(inputProds);
       if (effectiveMasters.length > 0 && !selectedActivityMasterId) {
         setSelectedActivityMasterId(effectiveMasters[0].id);
@@ -573,6 +617,10 @@ export default function CropCycleViewScreen() {
   // Handle Edit Cycle
   const handleSaveCycle = async () => {
     if (!cycleIdentifier || !cycle) return;
+    if (!editCropId) {
+      Alert.alert(t('Validation Error'), t('Please select a crop.'));
+      return;
+    }
     if (!editAllocatedArea.trim() || isNaN(Number(editAllocatedArea)) || Number(editAllocatedArea) <= 0) {
       Alert.alert(t('Validation Error'), t('Allocated area must be a valid positive number.'));
       return;
@@ -580,8 +628,14 @@ export default function CropCycleViewScreen() {
 
     setUpdatingCycle(true);
     try {
+      const selectedCropObj = crops.find(
+        (c) => c.id?.toString() === editCropId || c.ulid?.toString() === editCropId
+      );
       const payload: CropCycle = {
         ...cycle,
+        farm_id: editFarmId || cycle.farm_id,
+        crop_id: editCropId || cycle.crop_id,
+        crop_name: selectedCropObj?.name || cycle.crop_name,
         crop_type: editCropType,
         allocated_area: parseFloat(editAllocatedArea),
         allocated_area_unit: editAllocatedAreaUnit,
@@ -594,7 +648,7 @@ export default function CropCycleViewScreen() {
       const updated = await cropCyclesApi.update(cycleIdentifier, payload);
       setCycle(updated);
       setEditCycleModalVisible(false);
-      Alert.alert(t('Success'), t('Crop cycle updated successfully!'));
+      showToast(t('Crop cycle updated successfully!'), 'success');
       fetchCycleData();
     } catch (error) {
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to update crop cycle.')));
@@ -615,7 +669,7 @@ export default function CropCycleViewScreen() {
     try {
       const payload: CropCycle = {
         ...cycle,
-        status: harvestIsHarvested ? 'HARVESTED' : 'ACTIVE',
+        status: (harvestIsHarvested ? 'harvested' : 'active') as any,
         actual_harvest_on: harvestIsHarvested ? harvestDate : undefined,
         harvest_amount: harvestIsHarvested && harvestAmount ? parseFloat(harvestAmount) : undefined,
         harvest_unit: harvestIsHarvested ? (harvestUnit || 'kg') : undefined,
@@ -625,11 +679,11 @@ export default function CropCycleViewScreen() {
       const updated = await cropCyclesApi.update(cycleIdentifier, payload);
       setCycle(updated);
       setHarvestModalVisible(false);
-      Alert.alert(
-        t('Success'),
+      showToast(
         harvestIsHarvested
           ? (createNextCycle ? t('Harvest saved and next cycle created!') : t('Harvest record saved successfully!'))
-          : t('Cycle moved back to Active status!')
+          : t('Cycle moved back to Active status!'),
+        'success'
       );
       fetchCycleData();
     } catch (error) {
@@ -652,7 +706,7 @@ export default function CropCycleViewScreen() {
       const updated = await cropCyclesApi.update(cycleIdentifier, payload);
       setCycle(updated);
       setEditNotesModalVisible(false);
-      Alert.alert(t('Success'), t('Field notes updated.'));
+      showToast(t('Field notes updated.'), 'success');
     } catch (error) {
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to save notes.')));
     } finally {
@@ -730,7 +784,7 @@ export default function CropCycleViewScreen() {
       setActivityNotes('');
       setActivityFieldsValues({});
       setCustomProductNames({});
-      Alert.alert(t('Success'), t('Activity added successfully!'));
+      showToast(t('Activity added successfully!'), 'success');
       fetchActivitiesPage(1);
     } catch (error) {
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to create activity.')));
@@ -762,7 +816,7 @@ export default function CropCycleViewScreen() {
       setAddExpenseModalVisible(false);
       setExpenseAmount('');
       setExpenseNotes('');
-      Alert.alert(t('Success'), t('Expense logged successfully!'));
+      showToast(t('Expense logged successfully!'), 'success');
       fetchExpensesPage(1);
     } catch (error) {
       Alert.alert(t('Error'), extractErrorMessage(error, t('Failed to log expense.')));
@@ -1279,7 +1333,13 @@ export default function CropCycleViewScreen() {
 
           <TouchableOpacity
             style={[styles.footerHarvestBtn, isHarvested && styles.footerHarvestBtnDone]}
-            onPress={() => setHarvestModalVisible(true)}
+            onPress={() => {
+              const matchedCrop = (cycle as any)?.crop || crops.find(
+                (c) => c.id?.toString() === cycle?.crop_id?.toString() || c.ulid === cycle?.crop_id
+              );
+              setCreateNextCycle(!isHarvested && Boolean(matchedCrop?.is_perennial));
+              setHarvestModalVisible(true);
+            }}
             activeOpacity={0.8}
           >
             <Ionicons name="checkmark-circle-outline" size={18} color="#ffffff" />
@@ -1292,112 +1352,158 @@ export default function CropCycleViewScreen() {
       </View>
 
       {/* MODAL 1: Edit Cycle */}
-      <ModalSheet
+      <Modal
+        animationType="slide"
+        transparent={true}
         visible={editCycleModalVisible}
-        onClose={() => setEditCycleModalVisible(false)}
-        title={t('Edit Crop Cycle')}
-        maxHeight="88%"
+        onRequestClose={() => setEditCycleModalVisible(false)}
       >
-          <ModernInput
-            label={t('Associate Farm')}
-            value={cycle?.farm?.name || '-'}
-            editable={false}
-            containerStyle={{ marginBottom: spacing.sm, opacity: 0.75 }}
-          />
-
-          <ModernInput
-            label={t('Crop')}
-            value={(cycle as any)?.crop?.name || cycle?.crop_name || '-'}
-            editable={false}
-            containerStyle={{ marginBottom: spacing.sm, opacity: 0.75 }}
-          />
-
-          <ModernInput
-            label={t('Variety / Crop Type (Optional)')}
-            value={editCropType}
-            onChangeText={setEditCropType}
-            placeholder="e.g. Bhagwa, Kesar, Alphonso"
-            placeholderTextColor={colors.slate400}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          <ModernInput
-            label={t('Allocated Area')}
-            required
-            value={editAllocatedArea}
-            onChangeText={setEditAllocatedArea}
-            keyboardType="decimal-pad"
-            suffix={editAllocatedAreaUnit}
-            placeholder="e.g. 5.0"
-            placeholderTextColor={colors.slate400}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          <Text style={styles.inputLabel}>{t('Area Measurement Unit')}</Text>
-          <QuickChipGroup
-            options={areaUnitOptions}
-            selectedValue={editAllocatedAreaUnit}
-            onSelect={(val) => setEditAllocatedAreaUnit(val)}
-            size="sm"
-          />
-
-          <ModernInput
-            label={t('Season Name')}
-            value={editSeasonName}
-            onChangeText={setEditSeasonName}
-            placeholder="e.g. Kharif 2026, Summer"
-            placeholderTextColor={colors.slate400}
-            containerStyle={{ marginTop: spacing.sm, marginBottom: spacing.sm }}
-          />
-
-          <ModernDatePicker
-            label={t('Started On Date')}
-            value={editStartedOn}
-            onChange={setEditStartedOn}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          <ModernDatePicker
-            label={t('Expected Harvest Date')}
-            value={editExpectedHarvestOn}
-            onChange={setEditExpectedHarvestOn}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          <ModernInput
-            label={t('Notes')}
-            placeholder="Any special remarks or sowing details..."
-            value={editCycleNotes}
-            onChangeText={setEditCycleNotes}
-            multiline
-            numberOfLines={3}
-            containerStyle={{ marginBottom: spacing.sm }}
-          />
-
-          <View style={styles.modalActions}>
-            <TouchableOpacity
-              style={[styles.modalBtn, styles.cancelBtn]}
-              onPress={() => setEditCycleModalVisible(false)}
-              disabled={updatingCycle}
-              activeOpacity={0.7}
+        <KeyboardModalOverlay style={styles.editModalOverlay}>
+          <View style={styles.editModalContent}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingBottom: 24 }}
             >
-              <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
-            </TouchableOpacity>
+              <View style={styles.editModalHeaderRow}>
+                <Text style={styles.editModalTitle}>{t('Edit Crop Cycle')}</Text>
+                <TouchableOpacity onPress={() => setEditCycleModalVisible(false)}>
+                  <Ionicons name="close" size={22} color={colors.slate600} />
+                </TouchableOpacity>
+              </View>
 
-            <TouchableOpacity
-              style={[styles.modalBtn, styles.saveBtn]}
-              onPress={handleSaveCycle}
-              disabled={updatingCycle}
-              activeOpacity={0.7}
-            >
-              {updatingCycle ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <Text style={styles.saveBtnText}>{t('Save Changes')}</Text>
+              <SearchableSelect
+                label={t('Crop')}
+                required
+                placeholder={t('Select Crop')}
+                searchPlaceholder={t('Search crops by name or category...')}
+                items={crops.map((c) => ({
+                  value: (c.id || c.ulid!).toString(),
+                  label: c.name,
+                  sublabel: c.category || undefined,
+                  icon: 'leaf-outline',
+                }))}
+                value={editCropId || null}
+                onSelect={(cid) => {
+                  setEditCropId(cid);
+                  const c = crops.find((crop) => (crop.id || crop.ulid!).toString() === cid);
+                  if (c && !editSeasonName) {
+                    const year = new Date(editStartedOn || Date.now()).getFullYear() || new Date().getFullYear();
+                    const varText = editCropType.trim() ? ` ${editCropType.trim()}` : '';
+                    setEditSeasonName(`${c.name}${varText} ${year}`);
+                  }
+                }}
+                emptyMessage={t('No crops available. Create a crop in Masters first.')}
+              />
+
+              <ModernInput
+                label={t('Variety / Crop Type (Optional)')}
+                value={editCropType}
+                onChangeText={(val) => {
+                  setEditCropType(val);
+                  const selCrop = crops.find(
+                    (c) => c.id?.toString() === editCropId || c.ulid?.toString() === editCropId
+                  );
+                  if (selCrop && !editSeasonName) {
+                    const year = new Date(editStartedOn || Date.now()).getFullYear() || new Date().getFullYear();
+                    const varText = val.trim() ? ` ${val.trim()}` : '';
+                    setEditSeasonName(`${selCrop.name}${varText} ${year}`);
+                  }
+                }}
+                placeholder="e.g. Bhagwa, Kesar, Alphonso"
+                placeholderTextColor={colors.slate400}
+                containerStyle={{ marginTop: spacing.sm }}
+              />
+
+              <ModernInput
+                label={t('Allocated Area')}
+                required
+                value={editAllocatedArea}
+                onChangeText={setEditAllocatedArea}
+                keyboardType="decimal-pad"
+                suffix={editAllocatedAreaUnit}
+                placeholder="e.g. 5.0"
+                placeholderTextColor={colors.slate400}
+                containerStyle={{ marginTop: spacing.sm }}
+              />
+              {editFarmAreaInfo && (
+                <View style={styles.areaInfoBox}>
+                  <Ionicons name="pie-chart-outline" size={14} color="#059669" />
+                  <Text style={styles.areaInfoText}>
+                    {t('Remaining on')} {editFarmAreaInfo.name}:{' '}
+                    <Text style={{ fontWeight: '700' }}>
+                      {editFarmAreaInfo.remaining} {editFarmAreaInfo.unit}
+                    </Text>{' '}
+                    ({t('Total')}: {editFarmAreaInfo.total} {editFarmAreaInfo.unit})
+                  </Text>
+                </View>
               )}
-            </TouchableOpacity>
+
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: spacing.sm, marginBottom: spacing.sm }}>
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('Start Date')}
+                    required
+                    value={editStartedOn}
+                    onChange={setEditStartedOn}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <ModernDatePicker
+                    label={t('Expected Harvest Date')}
+                    value={editExpectedHarvestOn}
+                    onChange={setEditExpectedHarvestOn}
+                    minDate={editStartedOn || undefined}
+                  />
+                </View>
+              </View>
+
+              <ModernInput
+                label={t('Season / Cycle Name')}
+                value={editSeasonName}
+                onChangeText={setEditSeasonName}
+                placeholder="e.g. Kharif 2026, Summer"
+                placeholderTextColor={colors.slate400}
+                containerStyle={{ marginBottom: spacing.sm }}
+              />
+
+              <ModernInput
+                label={t('Notes')}
+                placeholder="Any special remarks or sowing details..."
+                value={editCycleNotes}
+                onChangeText={setEditCycleNotes}
+                multiline
+                numberOfLines={3}
+                containerStyle={{ marginBottom: spacing.sm }}
+              />
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={[styles.modalBtn, styles.cancelBtn]}
+                  onPress={() => setEditCycleModalVisible(false)}
+                  disabled={updatingCycle}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.cancelBtnText}>{t('Cancel')}</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modalBtn, styles.saveBtn]}
+                  onPress={handleSaveCycle}
+                  disabled={updatingCycle}
+                  activeOpacity={0.7}
+                >
+                  {updatingCycle ? (
+                    <ActivityIndicator color={colors.white} />
+                  ) : (
+                    <Text style={styles.saveBtnText}>{t('Save Changes')}</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
-      </ModalSheet>
+        </KeyboardModalOverlay>
+      </Modal>
 
       {/* MODAL 2: Harvest Crop */}
       <ModalSheet
@@ -2792,5 +2898,48 @@ const styles = StyleSheet.create({
   dropdownItemText: {
     fontSize: 13,
     color: '#334155',
+  },
+  areaInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 6,
+    marginBottom: spacing.xs,
+  },
+  areaInfoText: {
+    fontSize: 12,
+    color: '#065f46',
+    flex: 1,
+  },
+  editModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  editModalContent: {
+    backgroundColor: colors.white,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    padding: spacing.lg,
+    paddingBottom: Platform.OS === 'ios' ? 40 : spacing.lg,
+    maxHeight: '90%',
+    ...shadows.medium,
+  },
+  editModalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  editModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: colors.slate900,
   },
 });
